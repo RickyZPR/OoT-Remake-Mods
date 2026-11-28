@@ -66,14 +66,42 @@ class Progress:
             say('    %d%%' % (self.tenths * 10))
 
 
+def note_ini(result):
+    """Remember what a Longshot game's settings file got from an install (Hookshot.ini_result). The settings are
+    read again first: the Mods window may have saved switches while this command ran."""
+    if isinstance(result, tuple):
+        config = targets.Config()
+        config.record_ini(*result)
+        config.save()
+
+
+def values_now(config, copies, skip=None, spread=True):
+    """The switches to work with. When a Longshot game's settings file got switches in the game since (its OoT
+    Mods tab), those are taken, and given to every copy (but `skip`, which the command writes itself; spread=False:
+    the command gives them to every copy itself)."""
+    got = targets.take_ini(config, copies)
+    if not got:
+        return targets.start_values(config, copies, take=False)
+    say('The switches were changed in the game (%s): they are taken from there.' % got[1])
+    if not spread:
+        return got[0]
+    report = {}
+    for line in targets.spread_values([c for c in copies if c is not skip], got[0], report=report):
+        say(line)
+    if targets.record(config, report):
+        config.save()
+    return got[0]
+
+
 def pick(config, copies, text):
     """The copy of the game a player names: its number in the list, its name, or its folder."""
     copy = targets.find_copy(copies, text)
     if copy is None and os.path.isdir(text):
         copy = targets.add_copy(config, text)
     if copy is None:
-        raise install.InstallError('there is no copy of the game "%s". "install.py status" lists them; a Hookshot '
-                                   'game folder or an emulator\'s data folder can be given in its place' % text)
+        raise install.InstallError('there is no copy of the game "%s". "install.py status" lists them; a Hookshot, '
+                                   'Longshot or ReLink game folder, or an emulator\'s data folder, can be given '
+                                   'in its place' % text)
     return copy
 
 
@@ -85,10 +113,15 @@ def show(n, copy):
         say('     Not in this version of the game: %s' % ', '.join(st['missing']))
     if st['action']:
         say('     %s: install.py %s %d' % (st['action'], COMMAND[st['action']], n))
+    for note in targets.port_notes(copy):
+        say('     Note: %s' % note)
     files = targets.files_state(copy)
     if files is not None:
         say('     Hookshot targets: %s' % ('half made (make them again: install.py files %d)' % n
                                            if files == 'broken' else targets.FILES_TEXT[files]))
+    look = targets.look_state(copy)
+    if look is not None:
+        say('     Look: %s%s' % (targets.look_text(look), ' (install.py look %d)' % n if look == 'broken' else ''))
     bad = copy.conflicts()
     for name, on in copy.mods():
         if on and name in bad:
@@ -98,24 +131,36 @@ def show(n, copy):
 def cmd_status(args, config, copies, log):
     say('OoT Mods %s' % __version__)
     if not copies:
-        say('No copy of the game was found. Add one: install.py add <a Hookshot game folder, or the data folder '
-            'of an emulator>')
+        say('No copy of the game was found. Add one: install.py add <a Hookshot, Longshot or ReLink game folder, or '
+            'the data folder of an emulator>')
     for n, copy in enumerate(copies, 1):
         show(n, copy)
 
 
 def cmd_install(args, config, copies, log):
     copy = pick(config, copies, args.copy)
-    values = targets.start_values(config, copies)
+    values = values_now(config, copies, skip=copy)
     if copy.kind == 'hookshot':
         if args.game:
-            raise install.InstallError('a Hookshot game folder is fitted to the game code it keeps itself: leave '
-                                       '--game away')
+            raise install.InstallError('a %s game folder is fitted to the game code it keeps itself: leave '
+                                       '--game away' % copy.port.name)
         if copy.state()[0] == 'ok' and not args.force:
+            have = copy.values()
+            if have is not None and list(have) != list(values)[:len(have)]:   # (switches taken from a game)
+                report = {}
+                for line in targets.spread_values([copy], values, report=report):
+                    say(line)
+                if targets.record(config, report):
+                    config.save()
             say('%s: the mod is installed and the game is built with it. Nothing to do (--force does it again).'
                 % copy.title())
             return
         copy.install(values, log, build=not args.no_build, other_builder=args.other_builder)
+        note_ini(copy.ini_result)
+        if copy.ini_result == 'later':
+            say('The game runs: its settings file gets the switches once it has closed.')
+        elif copy.ini_result is False:
+            say('Note: %s.' % targets.INI_UNSAVED)
     else:
         game = None
         if args.game:
@@ -146,18 +191,22 @@ def cmd_remove(args, config, copies, log):
     if targets.files_state(copy) is not None:
         say('The hookshot targets are a mod of their own and still there. To remove them: install.py files %s '
             '--off (in the window: Off under Hookshot targets).' % subprocess.list2cmdline([args.copy]))
+    if targets.look_state(copy) is not None:
+        say('Dark Link\'s look is a mod of its own and still there. To remove it: install.py look %s --off (in the '
+            'window: Remove under Dark Link look).' % subprocess.list2cmdline([args.copy]))
 
 
 def cmd_build(args, config, copies, log):
     copy = pick(config, copies, args.copy)
     if copy.kind != 'hookshot':
-        raise install.InstallError('only a Hookshot game folder is built; an emulator takes the mod as it is')
+        raise install.InstallError('only a Hookshot, Longshot or ReLink game folder is built; an emulator takes the '
+                                   'mod as it is')
     copy.build(log, other_builder=args.other_builder)
     say('%s: %s' % (copy.title(), targets.status(copy)['text']))
 
 
 def cmd_set(args, config, copies, log):
-    values = targets.start_values(config, copies)
+    values = values_now(config, copies, spread=False)
     for item in args.switch:
         key, sep, text = item.partition('=')
         if not sep or key not in options.INDEX:
@@ -175,6 +224,9 @@ def cmd_set(args, config, copies, log):
         say(line)
     if not done:
         say('Saved. No copy of the game has the mod yet: it is installed with these switches.')
+    if any(line.endswith(targets.LATER) for line in done):
+        say('A Longshot game runs: its files get the switches the next time they are given after it has closed '
+            '(install.py set, or the OoT Mods window, which does it by itself when the game closes).')
     if any(line.endswith(targets.UNSAVED) for line in done):
         raise install.InstallError('not every copy took the switches. They are kept, and are given again the '
                                    'next time a switch is set or the window opens')
@@ -185,7 +237,7 @@ def cmd_set(args, config, copies, log):
 
 
 def cmd_get(args, config, copies, log):
-    for o, v in zip(options.OPTIONS, targets.start_values(config, copies)):
+    for o, v in zip(options.OPTIONS, targets.start_values(config, copies, take=False)):
         say('%-14s %-6s %s (%s)' % (o['key'], options.show_value(o, v), o['text'], options.choices(o)))
 
 
@@ -201,6 +253,21 @@ def cmd_files(args, config, copies, log):
     if args.game:
         remember(where)
     say('%s: %s' % (copy.title(), targets.FILES_TEXT[bool(args.trees)]))
+
+
+def cmd_look(args, config, copies, log):
+    copy = pick(config, copies, args.copy)
+    if args.off:
+        done = targets.remove_look(copy)
+        say('%s: Dark Link\'s look and Navi\'s colour are %s.' % (copy.title(), 'removed' if done else 'not there'))
+        return
+    targets.check_look_version(copy, args.dark == 'on', args.navi)     # before any files are looked for
+    romfs, where = targets.files_source(copy, copies, args.game or '', config.source, 'the look is')
+    say('The game\'s files are read from %s' % where)
+    targets.build_look(copy, romfs, args.dark == 'on', args.navi, args.supersede, log)
+    if args.game:
+        remember(where)
+    say('%s: %s' % (copy.title(), targets.look_text(targets.look_state(copy))))
 
 
 def cmd_mods(args, config, copies, log):
@@ -233,7 +300,7 @@ def cmd_forget(args, config, copies, log):
 def cmd_live(args, config, copies, log):
     games = live.Live(config.programs)
     if not games.poll(deep=args.deep):
-        say('No emulator and no Hookshot game is running.' if live.WINDOWS
+        say('No emulator and no Hookshot, Longshot or ReLink game is running.' if live.WINDOWS
             else 'Running games are only looked into on Windows.')
         return
     time.sleep(1.0)                     # a game that runs the mod shows it by counting on
@@ -246,11 +313,72 @@ def cmd_live(args, config, copies, log):
     targets.adopt_running(config, found)
 
 
+def tab_copies(copies, picked):
+    """The Longshot copies a tab command is about: those named (numbers, names or folders of the list), else
+    all of them."""
+    longs = targets.longshots(copies)
+    if not picked:
+        if not longs:
+            raise install.InstallError('there is no Longshot game in the list of copies ("install.py status")')
+        return longs
+    out = []
+    for text in picked:
+        copy = targets.find_copy(copies, text)
+        if copy is None:
+            raise install.InstallError('there is no copy of the game "%s" ("install.py status" lists them)' % text)
+        if copy not in longs:
+            raise install.InstallError('%s is not a Longshot game: the in-game tab is for Longshot only'
+                                       % copy.title())
+        out.append(copy)
+    return out
+
+
+def cmd_tab(args, config, copies, log):
+    words = list(args.words)
+    what = words.pop(0) if words and words[0] in ('status', 'add', 'undo', 'root') else 'status'
+    if what == 'root':
+        if args.clear:
+            config.tab_root = ''
+            config.save()
+        elif words:
+            if len(words) > 1:
+                raise install.InstallError('give one folder (in quotes when it has spaces)')
+            config.tab_root = os.path.abspath(words[0])
+            config.save()
+        say('The in-game tab is built in: %s' % (config.tab_root or 'retab.py\'s own folder (%LOCALAPPDATA%\\'
+                                                                     'OoT-Remake-Mods\\longshot-tab, or '
+                                                                     'OOTMODS_TAB_ROOT)'))
+        return
+    if args.clear:
+        raise install.InstallError('--clear goes with "tab root"')
+    failed = []
+    for copy in tab_copies(copies, words):
+        n = copies.index(copy) + 1
+        if what == 'status':
+            st = targets.tab_status(copy, config.tab_root)
+            say('%d. %s: %s' % (n, copy.title(), targets.tab_text(st)[len('In-game tab: '):]))
+            say('     %s' % copy.path)
+            if st.get('message'):
+                say('     %s' % st['message'])
+            if st['state'] in targets.TAB_MISSING:
+                say('     %s: install.py tab add %d' % (targets.tab_button(st).replace('the in-game tab', 'it'), n))
+            continue
+        say('%d. %s: %s the in-game tab' % (n, copy.title(), 'adding' if what == 'add' else 'taking out'))
+        code, last = targets.run_retab(what, copy, config.tab_root if what == 'add' else '',
+                                       log=lambda line: say('     ' + line))
+        if code:
+            failed.append('%s: %s' % (copy.title(), last or 'retab.py ended with code %d' % code))
+        else:
+            say('     Done.')
+    if failed:
+        raise install.InstallError('not done for %s' % '; '.join(failed))
+
+
 def parser():
     p = argparse.ArgumentParser(
         prog='install.py', description='OoT Remake Mods %s: puts the mod into the copies of the game on this PC '
-        '(emulators and Hookshot game folders), and sets its switches. Without a command: status. A <copy> is '
-        'its number in the status list, its name, or its folder.' % __version__)
+        '(emulators, and the game folders of the PC ports Hookshot, Longshot and ReLink), and sets its switches. '
+        'Without a command: status. A <copy> is its number in the status list, its name, or its folder.' % __version__)
     p.add_argument('--raw', action='store_true', help=argparse.SUPPRESS)
     sub = p.add_subparsers(dest='command', metavar='command')
 
@@ -263,20 +391,21 @@ def parser():
     s = add('install', cmd_install, 'put the mod into a copy, or update or repair it there')
     s.add_argument('copy')
     s.add_argument('--game', metavar='PATH', help='for an emulator: the game\'s own files to fit the mod to (your '
-                   '.nup dump, a folder with the game\'s exefs, or a Hookshot game folder). Needed only when the '
-                   'game is another version than the mod was made for')
-    s.add_argument('--no-build', action='store_true', help='Hookshot: do not build the game now')
-    s.add_argument('--other-builder', action='store_true', help='Hookshot: build with the Hookshot Builder on '
-                   'this PC even when the game was built with another version (the game is updated to it)')
-    s.add_argument('--force', action='store_true', help='Hookshot: install and build even when all is in order')
+                   '.nup dump, a folder with the game\'s exefs, or a Hookshot, Longshot or ReLink game folder). Needed '
+                   'only when the game is another version than the mod was made for')
+    s.add_argument('--no-build', action='store_true', help='Hookshot, Longshot, ReLink: do not build the game now')
+    s.add_argument('--other-builder', action='store_true', help='Hookshot, Longshot, ReLink: build with the '
+                   'builder on this PC even when the game was built with another version (the game is updated to it)')
+    s.add_argument('--force', action='store_true', help='Hookshot, Longshot, ReLink: install and build even when '
+                   'all is in order')
     s = add('remove', cmd_remove, 'take the mod out of a copy')
     s.add_argument('copy')
-    s.add_argument('--no-build', action='store_true', help='Hookshot: do not build the game now')
+    s.add_argument('--no-build', action='store_true', help='Hookshot, Longshot, ReLink: do not build the game now')
     s.add_argument('--other-builder', action='store_true', help=argparse.SUPPRESS)
-    s = add('build', cmd_build, 'build a Hookshot game folder again from the code it keeps')
+    s = add('build', cmd_build, 'build a Hookshot, Longshot or ReLink game folder again from the code it keeps')
     s.add_argument('copy')
-    s.add_argument('--other-builder', action='store_true', help='build with the Hookshot Builder on this PC even '
-                   'when the game was built with another version')
+    s.add_argument('--other-builder', action='store_true', help='build with the builder on this PC even when the '
+                   'game was built with another version')
     s = add('set', cmd_set, 'set switches, in every copy and in the running game: set sprint=R3 hero=on')
     s.add_argument('switch', nargs='+', metavar='name=value')
     add('get', cmd_get, 'show the switches and what each can be')
@@ -285,16 +414,35 @@ def parser():
     s.add_argument('--trees', action='store_true', help='trees take the hookshot too')
     s.add_argument('--off', action='store_true', help='remove the hookshot targets')
     s.add_argument('--game', metavar='PATH', help='the game\'s files to make them from: your .nup dump, a folder '
-                   'with the game\'s romfs, or a Hookshot game folder')
+                   'with the game\'s romfs, or a Hookshot, Longshot or ReLink game folder')
+    s = add('look', cmd_look, 'make Dark Link\'s look (his model, gear, voice, red eyes; the smoke and the sword\'s '
+            'red glow follow the switches aura, sword_glow and low_hearts) and Navi\'s colour from your own game')
+    s.add_argument('copy')
+    s.add_argument('--dark', choices=('on', 'off'), default='on', help='Dark Link\'s look (on by default); off: '
+                   'only Navi\'s colour')
+    s.add_argument('--navi', choices=targets.NAVI_CHOICES, default='auto', help='Navi\'s colour. auto: red with '
+                   'Dark Link\'s look, else the game\'s. black: a black fairy with white glowing wings')
+    s.add_argument('--off', action='store_true', help='remove the look and Navi\'s colour')
+    s.add_argument('--supersede', action='store_true', help='turn off a hand-installed Dark Link or Nightmare mod '
+                   'that is on (its folder is kept), which the look replaces')
+    s.add_argument('--game', metavar='PATH', help='the game\'s files to make it from: your .nup dump, a folder '
+                   'with the game\'s romfs, or a Hookshot, Longshot or ReLink game folder')
     s = add('mods', cmd_mods, 'list a copy\'s other mods, or turn one on or off: mods 1 "Dungeon Blood" off')
     s.add_argument('copy')
     s.add_argument('name', nargs='?')
     s.add_argument('to', nargs='?', metavar='on|off')
-    s = add('add', cmd_add, 'add a copy that was not found by itself: a Hookshot game folder, or the data folder '
-            'of an emulator')
+    s = add('add', cmd_add, 'add a copy that was not found by itself: a Hookshot, Longshot or ReLink game folder, or '
+            'the data folder of an emulator')
     s.add_argument('folder')
     s = add('forget', cmd_forget, 'take an added copy out of the list (its folder is not touched)')
     s.add_argument('copy')
+    if targets.tab_tools():             # (a copy of the mod without longshot_tab/ has no tab command)
+        s = add('tab', cmd_tab, 'the OoT Mods tab in Longshot\'s own menu (Insert/F1): tab [status|add|undo] '
+                '[copy ...] for the Longshot copies (all when none is named); tab root [<folder>] shows or sets where '
+                'it is built')
+        s.add_argument('words', nargs='*', metavar='what', help='status (the default), add, undo, or root; then '
+                       'copies (or the folder for root)')
+        s.add_argument('--clear', action='store_true', help='tab root: back to retab.py\'s own folder')
     s = add('live', cmd_live, 'say which running games have the mod')
     s.add_argument('--deep', action='store_true', help='search all the memory of a running emulator (slow)')
     return p
@@ -302,22 +450,27 @@ def parser():
 
 def other_python(args, argv):
     """Run the command under a Python that has what this one lacks (the zstandard package, which reading a dump
-    and making the hookshot targets need): the one a Hookshot Builder brings. Returns its exit code, or None
-    when this Python does the job."""
+    and making the hookshot targets need; for the look also numpy, Pillow, astc-encoder-py and texture2ddecoder): the
+    one a Hookshot, Longshot or ReLink builder brings, or another installed Python that has them
+    (targets.helper_python). Returns its exit code, or None when this Python does the job."""
     dump = getattr(args, 'game', None)
-    needed = (args.command == 'files' and not args.off) or bool(dump and os.path.isfile(dump))
+    needs = targets.LOOK_PACKAGES if args.command == 'look' else ('zstandard',)
+    needed = (args.command == 'files' and not args.off) or args.command == 'look' or \
+        bool(dump and os.path.isfile(dump))
     if not needed or os.environ.get('OOTMODS_HELPER'):
         return None
     try:
-        import zstandard    # noqa: F401
+        for name in needs:
+            __import__(name)
         return None
     except ImportError:
         pass
-    python = targets.helper_python()
+    python = targets.helper_python(needs)
     if not python:
         return None             # the job itself says which package to install
     script = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'install.py')
-    return subprocess.call([python, '-I', script] + list(argv), env=dict(os.environ, OOTMODS_HELPER='1'))
+    return subprocess.call([python] + targets.helper_flags(python) + [script] + list(argv),
+                           env=dict(os.environ, OOTMODS_HELPER='1'))
 
 
 def main(argv=None):

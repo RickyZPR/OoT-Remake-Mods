@@ -8,9 +8,13 @@ MODULE_SIZE = 0x40000         # what the module takes in memory. Fixed, so a new
 
 # The parts of the mod. Each is installed only if every place it needs was found in the game; the others still
 # work. The order is the order of the "installed" bytes in the settings block: add new ones at the end.
+# ("crouch" has had no places since 1.1.0, which aims the shield instead of making Link duck under it: the
+# name only keeps its byte.)
 FEATURES = ["core", "shield", "ocarina", "crouch", "swap", "sprint", "autojump", "hero", "hero_drop",
-            "hero_interval"]
-NEEDS = {"crouch": "shield"}  # a part that is no use without another
+            "hero_interval", "aim", "look", "glow", "rage", "remap"]
+# A part that is no use without another. ("rage", hits that take more from enemies while Link's hearts are
+# low, has no places of its own: it works through Hero Mode's.)
+NEEDS = {"aim": "shield", "glow": "look", "rage": "hero"}
 
 # Instructions of main that the installer replaces with a branch into the module.
 #   name: (address, original instruction, "b" or "bl", entry in the module, feature)
@@ -30,8 +34,9 @@ HOOKS = {
     # Playing the ocarina starts and ends: every button is the game's meanwhile.
     "ocarina_enter": (0x2894340, 0xD503237F, "b",  "tramp_ocarina_enter", "ocarina"),
     "ocarina_leave": (0x28947F0, 0xD503237F, "b",  "tramp_ocarina_leave", "ocarina"),
-    # Crouch shield: the game asks whether the shield on Link's arm is one to crouch under.
-    "crouch":        (0x04A1C3C, 0x94000051, "bl", "entry_crouch",        "crouch"),
+    # Aiming the shield: the routine that gives an animation one of its numbers. Two of the hero's tilt the
+    # shield he holds up.
+    "number":        (0x37B9CC0, 0x37F801A1, "b",  "tramp_number",        "aim"),
     # Quick swap: the item selector's controller (each time it is updated) and its list (when it is made).
     "swap_ctrl":     (0x33C9270, 0xD503237F, "b",  "tramp_swap_ctrl",     "swap"),
     "swap_list":     (0x0E9EE30, 0xD503237F, "b",  "tramp_swap_list",     "swap"),
@@ -49,7 +54,7 @@ HOOKS = {
 
 # Hooks that are the first instruction of a routine although it is not the usual one (pacibsp) and nothing
 # calls it by a plain bl: a pattern for them must not reach into the routine before.
-STARTS = ["setter"]
+STARTS = ["setter", "number"]
 
 # Code of main the module branches to or calls.
 #   name: ("at", address, feature)   a routine of the game
@@ -76,7 +81,9 @@ CODE = {
     "ocarina_enter_resume": ("after", "ocarina_enter"),
     "ocarina_leave_resume": ("after", "ocarina_leave"),
 
-    "crouch_asked":         ("target", "crouch"),
+    "number_resume":        ("after", "number"),
+    "number_early":         ("target", "number"),
+    "in_action":            ("at", 0x0973060, "aim"),       # (hero, action, slot) -> 1 while that slot runs it
 
     "swap_ctrl_resume":     ("after", "swap_ctrl"),
     "swap_list_resume":     ("after", "swap_list"),
@@ -100,6 +107,13 @@ CODE = {
     "drop_decide":          ("self", "drop"),
     "pouch_count":          ("at", 0x05963E0, "hero_drop"), # (pouch, &name, 0, 0)
     "interval_resume":      ("after", "interval"),
+
+    # Dark Link's look: the routine that sets a property of an actor's XLink (its effects and sounds), and the
+    # three that turn the handle to the sword Link carries into the sword's actor and let go of it again.
+    "link_set_prop":        ("at", 0x09ECD10, "look"),      # (&component, &name, value)
+    "handle_valid":         ("at", 0x07F3EA0, "glow"),      # (handle) -> 1 while its actor is there
+    "handle_resolve":       ("at", 0x0379CA0, "glow"),      # (handle) -> {actor, counted}, written through x8
+    "handle_release":       ("at", 0x000C660, "glow"),      # (&what handle_resolve gave)
 }
 
 # Data of main the module reads.   name: (address, feature)

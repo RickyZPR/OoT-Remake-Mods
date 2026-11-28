@@ -2,7 +2,7 @@
 """Build the mod module from src/ into module/module.bin and module/manifest.json.
 
 Players do not need this: the built module is in the repository. It needs clang and ld.lld (LLVM 17 or newer),
-looked for in $OOTMODS_LLVM, in the Hookshot Builder's own toolchain, then on PATH.
+looked for in $OOTMODS_LLVM, in the own toolchain of a Hookshot, Longshot or ReLink builder, then on PATH.
 
   python tools/build_module.py                 build
   python tools/build_module.py --main <file>   also remake the patterns that find the game's code in other
@@ -20,7 +20,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from ootmods import options, place  # noqa: E402
+from ootmods import options, place, ports  # noqa: E402
 
 BUILD =os.path.join(ROOT, 'build')
 OUT = os.path.join(ROOT, 'module')
@@ -28,8 +28,9 @@ OUT = os.path.join(ROOT, 'module')
 CFLAGS = ['--target=aarch64-none-elf', '-Oz', '-ffreestanding', '-fno-builtin', '-ffunction-sections',
           '-fdata-sections', '-fno-stack-protector', '-fno-jump-tables', '-fno-asynchronous-unwind-tables',
           '-fno-unwind-tables', '-fno-pic', '-mcmodel=small', '-Wall', '-Wextra', '-Werror',
-          # The Hookshot recompiler lifts this module too. It needs every function to start at its lowest
-          # address and to be left only by returns and calls: no tail calls, no outlined pieces.
+          # The recompiler of the PC ports (Hookshot, Longshot, ReLink) lifts this module too. It needs every
+          # function to start at its lowest address and to be left only by returns and calls: no tail calls, no
+          # outlined pieces.
           '-fno-optimize-sibling-calls', '-mno-outline',
           # ...and no vector code where the source has none.
           '-fno-vectorize', '-fno-slp-vectorize', '-mno-implicit-float', '-Wno-unused-command-line-argument']
@@ -42,8 +43,8 @@ R_JUMP26, R_CALL26 = 282, 283
 
 def tool(name):
     places = [os.environ.get('OOTMODS_LLVM', '')]
-    places += sorted(glob.glob(os.path.join(os.environ.get('LOCALAPPDATA', ''), 'HookshotBuilder', 'versions', '*',
-                                            'HookshotBuilder', 'tools', 'llvm-mingw', 'bin')), reverse=True)
+    builders = ports.HOOKSHOT.tools() + ports.LONGSHOT.tools() + ports.RELINK.tools()
+    places += [os.path.join(tools, 'llvm-mingw', 'bin') for tools in builders]
     for d in places:
         for ext in ('.exe', ''):
             p = os.path.join(d, name + ext)

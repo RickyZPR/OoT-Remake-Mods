@@ -101,6 +101,7 @@
     .global tramp_frame, tramp_guard_flags, tramp_guard_update, tramp_setter
     .global tramp_ocarina_enter, tramp_ocarina_leave, tramp_swap_ctrl, tramp_swap_list
     .global tramp_sprint, tramp_autojump, tramp_life_a, tramp_life_b, tramp_drop, tramp_interval
+    .global tramp_number
 
 // The routine that steps a scheduler, at its first instruction. x0: the scheduler.
 tramp_frame:
@@ -154,6 +155,30 @@ tramp_setter:
     ldrb    w2, [x16, #ST_ALLOWED]
 1:  b       g_setter_resume
 9:  b       g_setter_early
+
+// The routine that gives an animation one of its numbers, at its first instruction: "tbnz w1, #31, <return>".
+// x0 the object, w1 which number, s0 the value. Two of the hero's tilt the shield he holds up; the game sets
+// them every frame, and while the stick aims the shield (shield.c) they are ours to say.
+tramp_number:
+    tbnz    w1, #31, 9f
+    STATE   x16
+    ldr     x17, [x16, #ST_IFACE]
+    cbz     x17, 1f
+    eor     x17, x17, x0
+    cbnz    x17, 1f
+    ldrb    w17, [x16, #ST_AIMING]
+    cbz     w17, 1f
+    ldr     w17, [x16, #ST_AIM_LR_H]
+    eor     w17, w17, w1
+    cbnz    w17, 2f
+    ldr     s0, [x16, #ST_AIM_LR]
+    b       1f
+2:  ldr     w17, [x16, #ST_AIM_UD_H]
+    eor     w17, w17, w1
+    cbnz    w17, 1f
+    ldr     s0, [x16, #ST_AIM_UD]
+1:  b       g_number_resume
+9:  b       g_number_early
 
 // Playing the ocarina starts, and ends: both at the first instruction of a routine.
 tramp_ocarina_enter:
@@ -322,13 +347,3 @@ pad_\style:
     pad_entry right, 3
     pad_entry hand, 4
 
-// Crouch shield: in place of the game's call that asks whether the shield on Link's arm is one to crouch under.
-    .global entry_crouch
-    .type   entry_crouch, %function
-entry_crouch:
-    stp     x29, x30, [sp, #-16]!
-    mov     x29, sp
-    bl      g_crouch_asked
-    bl      mods_crouch
-    ldp     x29, x30, [sp], #16
-    ret

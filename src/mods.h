@@ -13,6 +13,11 @@
 #define ST_OCARINA  0x21
 #define ST_INSIDE   0x22
 #define ST_HERO     0x23
+#define ST_AIMING   0x24
+#define ST_AIM_LR_H 0x28
+#define ST_AIM_UD_H 0x2c
+#define ST_AIM_LR   0x30
+#define ST_AIM_UD   0x34
 
 #ifndef __ASSEMBLER__
 
@@ -67,7 +72,7 @@ struct npad {
 enum { B_A = 0x1, B_B = 0x2, B_X = 0x4, B_Y = 0x8, B_L3 = 0x10, B_R3 = 0x20, B_L = 0x40, B_R = 0x80,
        B_ZL = 0x100, B_ZR = 0x200 };
 
-struct carry { u8 *where; u32 half; };
+struct carry { u8 *where; u32 owed; };      // owed: 200ths of a point (hero.c)
 
 // Everything the module remembers.
 struct state {
@@ -79,7 +84,14 @@ struct state {
     u8   ocarina;           // 0x21  the ocarina is being played
     u8   inside;            // 0x22  the game is deciding a drop that mods_drop_end will look at
     u8   hero;              // 0x23  Hero Mode is on
+    u8   aiming;            // 0x24  the stick tilts the shield: the two numbers below are the animation's
+    u8   planted;           //       Link stands firm behind his shield: the game is shown no left stick
+    s32  aim_lr_h;          // 0x28  which of the animation's numbers tilts the shield left and right,
+    s32  aim_ud_h;          // 0x2c  and which down and up
+    f32  aim_lr, aim_ud;    // 0x30  the tilt, each -1 to 1: left to right, down to up
 
+    void *aim_for;                          // the animation those two were looked up in
+    s32  stick_x, stick_y;                  // the left stick as the player holds it
     u8   was_allowed, ocarina_seen;
     u8   l_prev, targeting, guard;          // the shield's controls
     u8   btn_down, btn_done, btn_moved;     // the button that sprint and quick swap share
@@ -98,8 +110,26 @@ struct state {
     u32  armed_at;
     u32  carry_next;
     u64  fav, prev;                         // the remembered item, and the one swapped away from
-    struct carry carries[64];               // Hero Mode: the half points of damage enemies are owed
+    struct carry carries[64];               // the parts of a point of damage enemies are owed (boost, Hero Mode)
     u32  held;                              // buttons down at the last read in play, and not let go since
+
+    // Dark Link's look and Link's hearts (look.c). New fields go after these.
+    u8   *link_comp;                        // Link's XLink component at the last frame
+    u8   *sword_comp;                       // the sword's XLink component the module last looked at
+    u8   *names_of;                         // the list of properties whose names are in g_look_names
+    u32  life_cur, life_max;                // Link's life, in quarter hearts
+    u32  rage;                              // enemies lose this many percent of what Link's hits take (0: as the game says)
+    s32  aura_at;                           // where OotModsAura is in Link's list of properties (-1: not there)
+    s32  shine;                             // the sword's MasterSwordShine as last read (-1: none, -2: not looked)
+    u32  names;                             // how many properties Link's list has
+    u32  look_frames;
+    u8   low;                               // Link's hearts are low
+    u8   aura_now;                          // what OotModsAura was last set to
+    u8   sword_own;                         // the sword glows because the module made it
+    u8   look_spare;
+
+    // The button layout (pad.c).
+    u32  fresh;                             // buttons pressed in a menu or the ocarina and not let go since
 };
 extern struct state g_st;
 
@@ -116,10 +146,20 @@ u32   g_read_mode(void *game);
 u32   g_event_busy(void);
 u32   g_may_jump(void *hero, u32 pressed);
 s32   g_pouch_count(void *pouch, const char **name, u32 a, u32 b);
+u32   g_in_action(void *hero, u32 action, u32 slot);
+
+// What the game's routine for a handle hands back (it writes the first 16 bytes). Bigger than 16 bytes, so that
+// the compiler passes where to write it in x8, as the game does.
+struct ref { u8 *actor; u64 counted; u64 spare; };
+void  g_link_set_prop(u8 **component, const char **name, s32 value);
+u32   g_handle_valid(void *handle);
+struct ref g_handle_resolve(void *handle);
+void  g_handle_release(struct ref *ref);
 
 // The module's parts.
 void shield_frame(struct state *s, u8 *hero);
 void swap_frame(struct state *s);
+void look_frame(struct state *s, u8 *hero);
 
 // An address the game could have given us: in a process of the console, between these.
 static inline u32 valid(const void *p)

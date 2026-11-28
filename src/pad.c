@@ -12,8 +12,29 @@
 static const u16 shield_buttons[] = { BUTTONS_shield_button };
 static const u16 swap_buttons[] = { BUTTONS_swap_button };
 static const u16 sprint_buttons[] = { BUTTONS_sprint };
+static const u16 remap_to[] = { BUTTONS_remap_a };     // (every row of the button layout has this list)
+
+_Static_assert(O_remap_down == O_remap_a + 15, "the button layout's rows are in the order of the buttons");
 
 #define PICK(list, at) ((at) < COUNT(list) ? (list)[at] : (list)[0])
+
+// The button layout: each of the 16 buttons is handed on as the job set for it (or as nothing). What comes after
+// (the game, and the mods below) sees a controller with its buttons moved.
+static u64 layout(u64 b, u32 on)
+{
+    u64 out;
+
+    if (!on)
+        return b;
+    out = b & ~(u64)0xffff;
+    for (u32 i = 0; i < 16; i++)
+        if (b >> i & 1) {
+            u32 at = g_set.opt[O_remap_a + i];
+
+            out |= at < COUNT(remap_to) ? remap_to[at] : 1u << i;
+        }
+    return out;
+}
 
 static void strip(struct npad *p, u32 count, u64 bits)
 {
@@ -100,8 +121,9 @@ static void swap_button(struct state *s, struct npad *p, u32 count, u32 bit)
     strip(p, count, bit);
 }
 
-// Manual shield (REXCRAFT88's hero_controls_raw): ZL is the shield, L turns Z-targeting on and off, R3 turns
-// it off. In play the game gets ZL while either is wanted, and never L.
+// Manual shield (REXCRAFT88's hero_controls_raw): ZL is the shield, and L Z-targets for as long as it is held.
+// An L still down from a menu or the ocarina starts nothing until it is pressed again. In play the game gets ZL
+// while either is wanted, and never L.
 static void shield_controls(struct state *s, struct npad *p, u32 count, u32 on)
 {
     u32 now = (u32)p[0].buttons, guard, l;
@@ -113,10 +135,7 @@ static void shield_controls(struct state *s, struct npad *p, u32 count, u32 on)
     guard = (now & B_ZL) != 0;
     l = (now & B_L) != 0;
     strip(p, count, B_L | B_ZL);
-    if (l && !s->l_prev)
-        s->targeting ^= 1;
-    if (now & B_R3)
-        s->targeting = 0;
+    s->targeting = (u8)(l && (s->targeting || !s->l_prev));
     s->l_prev = (u8)l;
     s->guard = (u8)guard;
     if (s->targeting || guard)
@@ -124,11 +143,25 @@ static void shield_controls(struct state *s, struct npad *p, u32 count, u32 on)
             p[i].buttons |= B_ZL;
 }
 
+// Standing firm behind the shield (shield.c says when, a frame behind): the left stick tilts the shield, and
+// the game is shown none of it, so Link stays where he is. Letting go of the button gives it back at once.
+static void stand_firm(struct state *s, struct npad *p, u32 count, u32 on)
+{
+    s->stick_x = p[0].lx;
+    s->stick_y = p[0].ly;
+    if (!on || !s->planted || !s->guard || s->targeting)
+        return;
+    for (u32 i = 0; i < count; i++)
+        p[i].lx = p[i].ly = 0;
+}
+
 // Every button is the game's for now. What is held is taken as dealt with, so that nothing fires afterwards;
-// the shield's button alone keeps its meaning, so that a shield held up stays up.
+// the shield's button alone keeps its meaning, so that a shield held up stays up, and Z-targeting goes on only
+// while L stays down.
 static void hands_off(struct state *s, u64 seen, u32 shield)
 {
     s->l_prev = (seen & B_L) != 0;
+    s->targeting = s->targeting && s->l_prev;
     s->guard = shield && (seen & B_ZL) != 0;
     s->btn_down = s->btn_done = 1;
     s->fav_last = s->fav_fired = 1;
@@ -139,7 +172,7 @@ void mods_pad(struct npad *p, u32 count, u32 id, u32 style)
 {
     struct state *s = &g_st;
     struct settings *o = &g_set;
-    u32 now, shield, sprint, swap, with;
+    u32 now, shield, sprint, swap, with, remap;
 
     o->beat++;
     s->hero = HAVE(F_hero) && o->opt[O_hero];
@@ -171,16 +204,28 @@ void mods_pad(struct npad *p, u32 count, u32 id, u32 style)
     with = shield ? PICK(shield_buttons, o->opt[O_shield_button]) : B_ZL;
     if (with == swap)
         with = B_ZL;
+    remap = HAVE(F_remap) && o->opt[O_remap];
 
-    // While the ocarina is played every button is a note: nothing is touched.
+    // While the ocarina is played every button is a note: nothing is touched. With the button layout on, a
+    // button still down from play goes on doing its job there until it is let go, so that it plays no note.
     if (s->ocarina) {
         if (!s->ocarina_seen) {
             s->ocarina_seen = 1;
             o->stat[S_ocarina]++;
         }
-        hands_off(s, exchange(now, with), 0);
+        if (remap) {
+            for (u32 i = 0; i < count; i++) {
+                u64 b = p[i].buttons, old = b & s->held;
+
+                p[i].buttons = (b & ~(u64)s->held) | layout(old, 1);
+            }
+            s->held &= now;
+            s->fresh = now & ~s->held & 0xffff;
+        } else {
+            s->held = 0;
+        }
+        hands_off(s, exchange(layout(now, remap), with), 0);
         s->targeting = 0;
-        s->held = 0;
         return;
     }
     s->ocarina_seen = 0;
@@ -191,16 +236,31 @@ void mods_pad(struct npad *p, u32 count, u32 id, u32 style)
     if (s->stale > STOPPED) {
         u64 taken = (shield ? B_L | B_ZL : 0) | swap;
 
+        s->aiming = 0;                      // no frame of play comes: the animation's numbers are the game's
+
         for (u32 i = 0; i < count; i++) {
             u64 b = p[i].buttons, old = b & s->held;
 
-            p[i].buttons = (b & ~(u64)s->held) | (exchange(old, with) & ~taken);
+            p[i].buttons = (b & ~(u64)s->held) | (exchange(layout(old, remap), with) & ~taken);
         }
         s->held &= now;
-        hands_off(s, exchange(now, with), shield);
+        if (remap)                          // pressed here: in play it does nothing until it is let go
+            s->fresh = now & ~s->held & 0xffff;
+        hands_off(s, exchange(layout(now, remap), with), shield);
         return;
     }
     s->held = now;
+
+    // The button layout comes first: the mods below see the buttons moved. A button pressed in a menu or the
+    // ocarina (it may have closed it) does nothing until it is let go, so that it does not start another job.
+    if (remap) {
+        s->fresh &= now;
+        for (u32 i = 0; i < count; i++)
+            p[i].buttons = layout(p[i].buttons & ~(u64)s->fresh, 1);
+        now = (u32)p[0].buttons;
+    } else {
+        s->fresh = 0;
+    }
 
     if (with != B_ZL) {
         for (u32 i = 0; i < count; i++)
@@ -215,6 +275,7 @@ void mods_pad(struct npad *p, u32 count, u32 id, u32 style)
         s->btn_down = s->btn_done = 1;
     }
     shield_controls(s, p, count, shield);
+    stand_firm(s, p, count, shield && HAVE(F_aim) && o->opt[O_crouch]);
     if (!(sprint && sprint == swap))
         swap_button(s, p, count, swap);
 }

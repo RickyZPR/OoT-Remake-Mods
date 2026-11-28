@@ -1,5 +1,5 @@
-"""Where the game's own files are read from: a .nup dump, a folder with the game's exefs and romfs in it, or a
-Hookshot game folder. Nothing is ever written to any of them."""
+"""Where the game's own files are read from: a .nup dump, a folder with the game's exefs and romfs in it, or
+the game folder of a PC port (Hookshot, Longshot, ReLink). Nothing is ever written to any of them."""
 import os
 
 from . import install, place
@@ -79,7 +79,7 @@ def open_source(path):
     def romfs_of(folder):
         return FolderRomfs(folder) if os.path.isdir(os.path.join(folder, 'Phive')) else None
 
-    if os.path.isfile(os.path.join(path, install.KEPT, 'main')):        # a Hookshot game folder
+    if os.path.isfile(os.path.join(install.kept_dir(path), 'main')):    # a Hookshot, Longshot or ReLink game folder
         return Source(path, romfs_of(os.path.join(path, 'romfs')), lambda: install.hookshot_read(path))
     if os.path.isfile(os.path.join(path, 'exefs', 'main')):             # an unpacked game: exefs and romfs
         return Source(path, romfs_of(os.path.join(path, 'romfs')),
@@ -91,5 +91,5 @@ def open_source(path):
         return Source(path, romfs_of(path))
     if romfs_of(os.path.join(path, 'romfs')):
         return Source(path, romfs_of(os.path.join(path, 'romfs')))
-    raise install.InstallError('%s is not a .nup dump, a folder with the game\'s exefs and romfs, or a Hookshot '
-                               'game folder' % path)
+    raise install.InstallError('%s is not a .nup dump, a folder with the game\'s exefs and romfs, or a Hookshot, '
+                               'Longshot or ReLink game folder' % path)

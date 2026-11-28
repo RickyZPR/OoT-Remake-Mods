@@ -1,15 +1,17 @@
-"""Put the mod into a copy of the game: an emulator's mod folder, or a Hookshot game folder."""
+"""Put the mod into a copy of the game: an emulator's mod folder, or the game folder of a PC port (Hookshot,
+Longshot, ReLink)."""
 import json
 import mmap
 import os
 import shutil
 import struct
 
-from . import nso, place, settings
+from . import nso, place, ports, settings
 
 MOD_NAME = 'OoT Mods'
-KEPT = '.hookshot_exefs'            # a Hookshot game folder keeps the game's code here and rebuilds from it
-RECORD = '.ootmods.json'            # in a Hookshot game folder: what this installer changed in that code
+KEPT = ports.HOOKSHOT.kept          # a Hookshot game folder keeps the game's code here and rebuilds from it
+                                    # (Longshot and ReLink have folders of their own: kept_dir() gives each)
+RECORD = '.ootmods.json'            # in a port's game folder: what this installer changed in that code
 EMU_RECORD = 'ootmods.json'         # in an emulator's "OoT Mods" folder: what was installed
 
 
@@ -217,7 +219,12 @@ def conflicts(mods_dir, sites, build_id):
     return out
 
 
-# ---- Hookshot ----
+# ---- the PC ports: Hookshot, then Longshot and ReLink (the names below say Hookshot for all three) ----
+
+def kept_dir(game_dir):
+    """The folder in which a port's game folder keeps the game's code, to build the game from again."""
+    return os.path.join(game_dir, ports.of(game_dir).kept)
+
 
 def words_at(path, sites):
     """The instructions at some addresses of a module file's code."""
@@ -239,10 +246,11 @@ def words_at(path, sites):
 
 def hookshot_read(game_dir):
     """The game's code as the builder read it from the dump, with this installer's earlier changes undone."""
-    kept = os.path.join(game_dir, KEPT)
+    port = ports.of(game_dir)
+    kept = os.path.join(game_dir, port.kept)
     if not os.path.isfile(os.path.join(kept, 'main')):
-        raise InstallError('%s has no %s folder with the game\'s code: build the game with Hookshot Builder first'
-                           % (game_dir, KEPT))
+        raise InstallError('%s has no %s folder with the game\'s code: build the game with %s first'
+                           % (game_dir, port.kept, port.app))
     game = read_exefs(kept)
     rec = read_json(os.path.join(game_dir, RECORD))
     if rec and rec.get('patches'):
@@ -256,18 +264,18 @@ def hookshot_read(game_dir):
             game = Game(files)
         elif any(ours):
             raise InstallError('the game code in %s was changed by something else: build the game again from your '
-                               'dump with Hookshot Builder, then install the mod' % kept)
+                               'dump with %s, then install the mod' % (kept, port.app))
         # None of them: the builder read the dump again, or an install was cut off before it wrote its branches
         # (write_hookshot keeps to an order that leaves no other case). The code is the game's own.
     return game
 
 
 def write_hookshot(fit, game_dir, values=None):
-    """Put the mod into the code a Hookshot game folder is built from. The folder must then be built again.
+    """Put the mod into the code a port's game folder is built from. The folder must then be built again.
     The switches are the given ones, or those of the mod already there."""
     if fit.game is None:
-        raise InstallError('a Hookshot game folder is fitted to its own code')
-    kept = os.path.join(game_dir, KEPT)
+        raise InstallError("a port's game folder is fitted to its own code")
+    kept = kept_dir(game_dir)
     module = os.path.join(kept, place.MODULE_NAME)
     not_ours(module)
     if values is None:
@@ -295,9 +303,9 @@ def not_ours(module):
 
 
 def remove_hookshot(game_dir):
-    """Take the mod out of a Hookshot game folder's code. The folder must then be built again."""
+    """Take the mod out of the code of a port's game folder. The folder must then be built again."""
     game = hookshot_read(game_dir)              # main as it was
-    kept = os.path.join(game_dir, KEPT)
+    kept = kept_dir(game_dir)
     module = os.path.join(kept, place.MODULE_NAME)
     write_file(os.path.join(kept, 'main'), game.files['main'])
     if settings.read_file(module) is not None:  # (a module that is not this mod's is not this mod's to delete)
@@ -307,10 +315,10 @@ def remove_hookshot(game_dir):
 
 
 def image_module(game_dir):
-    """Where the mod sits in a Hookshot game's memory image: (offset of the module in image.bin, offset of the
-    settings block in image.bin), or None when the image has no mod in it or the kept module is not there."""
+    """Where the mod sits in the memory image of a port's game: (offset of the module in image.bin, offset of
+    the settings block in image.bin), or None when the image has no mod in it or the kept module is not there."""
     try:
-        with open(os.path.join(game_dir, KEPT, place.MODULE_NAME), 'rb') as f:
+        with open(os.path.join(kept_dir(game_dir), place.MODULE_NAME), 'rb') as f:
             raw = f.read()
     except OSError:
         return None
@@ -331,7 +339,7 @@ def hookshot_built(game_dir, rec=None):
         return False
     start = where[0]
     try:
-        text = bytes(nso.load(os.path.join(game_dir, KEPT, place.MODULE_NAME)).text)
+        text = bytes(nso.load(os.path.join(kept_dir(game_dir), place.MODULE_NAME)).text)
         with open(os.path.join(game_dir, 'image.bin'), 'rb') as f:
             with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as data:
                 if data[start:start + len(text)] != text:
@@ -347,15 +355,15 @@ def hookshot_built(game_dir, rec=None):
 
 
 def hookshot_state(game_dir):
-    """(state, record) of the mod in a Hookshot game folder:
-    'nofolder'  the folder has no kept code: Hookshot Builder did not build it, or an old one did
+    """(state, record) of the mod in a port's game folder:
+    'nofolder'  the folder has no kept code: no port's builder built it, or an old one did
     'absent'    the mod is not in it
     'dropped'   the builder read the dump again, and the mod went with the old code
     'broken'    only a part of the mod is there
     'old'       an earlier version of the mod is in it
     'unbuilt'   the mod is in the kept code, and the game has not been built from it yet
     'ok'        installed and built"""
-    kept = os.path.join(game_dir, KEPT)
+    kept = kept_dir(game_dir)
     main = os.path.join(kept, 'main')
     module = os.path.join(kept, place.MODULE_NAME)
     if not os.path.isfile(main):
@@ -378,10 +386,10 @@ def hookshot_state(game_dir):
 
 
 def hookshot_save(game_dir, values):
-    """Set the switches a Hookshot game starts with: in the kept module (what the next build is made from) and
+    """Set the switches a port's game starts with: in the kept module (what the next build is made from) and
     in the built game's memory image. Returns (kept written, image written)."""
     try:
-        kept = settings.write_module(os.path.join(game_dir, KEPT, place.MODULE_NAME), values)
+        kept = settings.write_module(os.path.join(kept_dir(game_dir), place.MODULE_NAME), values)
     except OSError:
         kept = False
     try:

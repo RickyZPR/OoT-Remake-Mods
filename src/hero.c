@@ -21,13 +21,15 @@ static u32 starts(const u8 *text, const char *with)
 }
 
 // The game is about to write an actor's life: `old` is there, `now` is to be. The answer is written instead.
+// Hero Mode doubles what Link loses and halves what enemies lose; with low hearts (look.c) enemies first lose
+// s->rage percent of what the game says.
 u32 mods_life(u8 *actor, u8 *where, u32 old, u32 now)
 {
     struct state *s = &g_st;
     const u8 *resource, *name;
-    u32 loss;
+    u32 loss, rage = s->rage;
 
-    if (!s->hero || now >= old)
+    if (now >= old || (!s->hero && !rage))
         return now;
     if (!valid(actor) || *(u8 **)actor != (u8 *)GDATA(D_life_vtable))
         return now;
@@ -38,30 +40,34 @@ u32 mods_life(u8 *actor, u8 *where, u32 old, u32 now)
     loss = old - now;
 
     if (load32(name) == 0x79616c50 && load16(name + 4) == 0x7265 && !name[6]) {     // "Player"
-        if (where != *(u8 **)(actor + 0x1c10) + 8)                                  // his life, nothing else
+        if (!s->hero || where != *(u8 **)(actor + 0x1c10) + 8)                      // his life, nothing else
             return now;
         g_set.stat[S_damage]++;
         return old > 2 * loss ? old - 2 * loss : 0;
     }
     if (load32(name) == 0x6d656e45 && load16(name + 4) == 0x5f79) {                 // "Enemy_..."
         struct carry *e = 0;
-        u32 total, result;
+        u32 boost = rage >= 100 && rage <= 400 ? rage : 100, result;
+        u64 total, lost;
 
         for (u32 i = 0; i < COUNT(s->carries); i++)
             if (s->carries[i].where == where) {
                 e = &s->carries[i];
                 break;
             }
-        total = loss + (e ? e->half : 0);       // half of an odd loss is kept for this enemy's next one
-        result = old - total / 2;
-        if ((total & 1) && result) {
+        // In 200ths of a point: the loss times the boost in percent, halved by Hero Mode. What is left of a point
+        // is kept for this enemy's next loss, so every step of the boost (and Hero Mode's half) adds up right.
+        total = (u64)loss * (s->hero ? boost : 2 * boost) + (e ? e->owed : 0);
+        lost = total / 200;
+        result = lost < old ? old - (u32)lost : 0;
+        if (total % 200 && result) {
             if (!e)
                 e = &s->carries[s->carry_next++ % COUNT(s->carries)];
             e->where = where;
-            e->half = 1;
+            e->owed = (u32)(total % 200);
         } else if (e) {
             e->where = 0;
-            e->half = 0;
+            e->owed = 0;
         }
         return result;
     }

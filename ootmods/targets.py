@@ -1,21 +1,27 @@
-"""The copies of the game on a PC: an emulator's mod folder for the game, or a Hookshot game folder. Finding
-them, saying how the mod stands in each, putting it in, repairing and removing it, building a Hookshot folder
-again, and turning a copy's other mods on and off."""
+"""The copies of the game on a PC: an emulator's mod folder for the game, or the game folder of a PC port
+(Hookshot, Longshot or ReLink). Finding them, saying how the mod stands in each, putting it in, repairing
+and removing it, building a port's folder again, and turning a copy's other mods on and off."""
 import glob
 import mmap
 import os
 import re
+import json
 import shutil
 import subprocess
+import sys
 
-from . import hookshot_files, install, live, nso, options, place, settings
+from . import gameini, hookshot_files, install, live, nso, options, place, ports, settings
 from . import source as sources
 
 TITLE = '0400486024DEC000'
 OFF_DIR = 'load-disabled'           # beside an emulator's "load" folder: the mods that are turned off
 APP = 'OoT Mods'
-OURS = (install.MOD_NAME, hookshot_files.NAME)
+LOOK_NAME = 'OoT Mods - Look'       # Dark Link's look and Navi's colour (the folder ootmods.look writes)
+LOOK_STAMP = 'ootmods-look.json'
+OURS = (install.MOD_NAME, hookshot_files.NAME, LOOK_NAME)
 TAIL = 15                           # lines of the builder's output kept for an error message
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
 EMULATOR_TEXT = {
     'absent': ('Not installed', 'Install'),
@@ -24,8 +30,8 @@ EMULATOR_TEXT = {
     'broken': ('Files of the mod are missing', 'Repair'),
     'refit': ('The game was updated after the mod was installed: the mod must be fitted to it', 'Repair'),
 }
-HOOKSHOT_TEXT = {
-    'nofolder': ('Not a game folder that Hookshot Builder can build again (it keeps no game code)', ''),
+HOOKSHOT_TEXT = {                   # (for the game folder of any port)
+    'nofolder': ('Not a game folder that its builder can build again (it keeps no game code)', ''),
     'absent': ('Not installed', 'Install'),
     'dropped': ('The game was built again from the dump, and the mod went with the old code', 'Repair'),
     'broken': ('Only a part of the mod is there', 'Repair'),
@@ -36,7 +42,7 @@ HOOKSHOT_TEXT = {
 
 
 class OtherBuilder(install.InstallError):
-    """The Hookshot Builder on this PC is another version than the one a game folder was built with. Building
+    """The port's builder on this PC is another version than the one a game folder was built with. Building
     with it also brings the game to that version, and that is for the player to say."""
 
 
@@ -45,7 +51,7 @@ class NeedsGame(install.InstallError):
 
 
 class BuildElsewhere(install.InstallError):
-    """A game folder cannot be built again from here, and Hookshot Builder itself can do it (.how: the way).
+    """A game folder cannot be built again from here, and the port's own program can do it (.how: the way).
     What an install or a remove changes in the code the folder keeps is done all the same; that build takes
     it up, because the builder keeps the folder's code as long as it is given the same game files."""
 
@@ -76,19 +82,7 @@ def config_dir():
     return os.path.join(base, APP)
 
 
-def subdirs(folder):
-    try:
-        return sorted(n for n in os.listdir(folder) if os.path.isdir(os.path.join(folder, n)))
-    except OSError:
-        return []
-
-
-def first_line(path):
-    try:
-        with open(path, encoding='utf-8', errors='replace') as f:
-            return f.readline().strip()
-    except OSError:
-        return ''
+subdirs, first_line = ports.subdirs, ports.first_line
 
 
 def same_id(a, b):
@@ -104,47 +98,127 @@ def plain_name(name):
     return name
 
 
-# ---- the Hookshot Builder on this PC ----
+# ---- the builders of the PC ports on this PC ----
 
-def builder_home():
-    base = os.environ.get('LOCALAPPDATA') if os.name == 'nt' else None
-    return os.path.join(base, 'HookshotBuilder') if base else None
-
-
-def usable(tools):
-    return (os.path.isfile(os.path.join(tools, 'nx2', 'make_game.py'))
-            and os.path.isfile(os.path.join(tools, 'python', 'python.exe')))
+usable = ports.usable
 
 
 def builder_tools():
-    """The tools folders of the Hookshot Builders on this PC, the current one first."""
-    home = builder_home()
-    if not home:
-        return []
-    versions = os.path.join(home, 'versions')
-    current = first_line(os.path.join(versions, 'current.txt'))
-    names = sorted(subdirs(versions), reverse=True)
-    names.sort(key=lambda n: n != current)
-    found = [os.path.join(versions, n, 'HookshotBuilder', 'tools') for n in names]
-    return [t for t in found if usable(t)]
+    """The tools folders of the ports' builders on this PC: of each port, the current and the newest first."""
+    return ports.tools()
 
 
-def helper_python():
-    """A Python that has the packages this one may lack (zstandard): the one a Hookshot Builder brings."""
+def helper_python(needs=('zstandard',)):
+    """A Python that has the packages this one may lack (needs: their import names): the first that a port's
+    builder brings with all of them, else the newest installed Python that imports them all (a player with only an
+    emulator may have put the packages into Python 3.14 while the window runs on another Python). None when no
+    Python has them. Start it with helper_flags()."""
     for tools in builder_tools():
-        return os.path.join(tools, 'python', 'python.exe')
+        python = os.path.join(tools, 'python', 'python.exe')
+        try:
+            have = {re.split(r'[.-]', n, 1)[0].lower()
+                    for n in os.listdir(os.path.join(tools, 'python', 'Lib', 'site-packages'))}
+        except OSError:
+            continue
+        if os.path.isfile(python) and all(n.lower() in have for n in needs):
+            return python
+    me = os.path.normcase(os.path.abspath(sys.executable or 'python'))
+    for python in installed_pythons():
+        if os.path.normcase(os.path.abspath(python)) != me and _imports(python, needs):
+            return python
     return None
 
 
-# A Hookshot Builder brings a reader for the packed code of a game dump: nso.py uses it when the zbic package
+def builder_python(python):
+    """True when python is the Python a port's builder brings."""
+    folder = os.path.normcase(os.path.abspath(os.path.dirname(python)))
+    return any(folder == os.path.normcase(os.path.abspath(os.path.join(t, 'python'))) for t in builder_tools())
+
+
+def helper_flags(python):
+    """How to start a helper Python: a builder's own apart from the player's Python settings (-I); an installed one
+    with -E alone, so that it still finds what pip put into the player's own folder (pip install --user)."""
+    return ['-I'] if builder_python(python) else ['-E']
+
+
+def _imports(python, needs):
+    """True when that Python, started as a helper is (helper_flags), imports every package in needs."""
+    try:
+        return subprocess.run([python] + helper_flags(python) + ['-c', 'import ' + ', '.join(needs)],
+                              cwd=os.path.dirname(python) or None, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30,
+                              creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).returncode == 0
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+
+
+def installed_pythons():
+    """The python.exe of every Python that Windows lists as installed (PEP 514: what the python.org installers and
+    the Python install manager write into the registry), the newest version first."""
+    try:
+        import winreg
+    except ImportError:
+        return []
+    found = {}
+
+    def subkeys(key):
+        i = 0
+        while True:
+            try:
+                yield winreg.EnumKey(key, i)
+            except OSError:
+                return
+            i += 1
+
+    def value(key, name):
+        try:
+            got = winreg.QueryValueEx(key, name)[0]
+        except OSError:
+            return ''
+        return got if isinstance(got, str) else ''
+
+    views = [(winreg.HKEY_CURRENT_USER, 0), (winreg.HKEY_LOCAL_MACHINE, winreg.KEY_WOW64_64KEY),
+             (winreg.HKEY_LOCAL_MACHINE, winreg.KEY_WOW64_32KEY)]
+    for hive, view in views:
+        try:
+            root = winreg.OpenKey(hive, r'Software\Python', 0, winreg.KEY_READ | view)
+        except OSError:
+            continue
+        with root:
+            for company in list(subkeys(root)):
+                if company.lower() == 'pylauncher':
+                    continue
+                try:
+                    company_key = winreg.OpenKey(root, company)
+                except OSError:
+                    continue
+                with company_key:
+                    for tag in list(subkeys(company_key)):
+                        try:
+                            with winreg.OpenKey(company_key, tag) as tag_key, \
+                                    winreg.OpenKey(tag_key, 'InstallPath') as where:
+                                exe = value(where, 'ExecutablePath') or (
+                                    value(where, '') and os.path.join(value(where, ''), 'python.exe'))
+                                version = value(tag_key, 'SysVersion') or tag
+                        except OSError:
+                            continue
+                        number = re.search(r'(\d+)\.(\d+)', version)
+                        if exe and os.path.isfile(exe):
+                            found.setdefault(os.path.normcase(os.path.abspath(exe)),
+                                             ((int(number.group(1)), int(number.group(2))) if number else (0, 0),
+                                              exe))
+    return [exe for _, exe in sorted(found.values(), key=lambda v: v[0], reverse=True)]
+
+
+# A port's builder brings a reader for the packed code of a game dump: nso.py uses it when the zbic package
 # is not installed.
 nso.ZBIC_DLLS[:] = [os.path.join(t, 'third_party', 'zbic', 'zbic.dll') for t in builder_tools()]
 
 
 def kept_build(folder):
-    """The build of the game whose code a Hookshot game folder keeps ('' when it keeps none)."""
+    """The build of the game whose code a port's game folder keeps ('' when it keeps none)."""
     try:
-        with open(os.path.join(folder, install.KEPT, 'main'), 'rb') as f:
+        with open(os.path.join(install.kept_dir(folder), 'main'), 'rb') as f:
             head = f.read(0x60)
     except OSError:
         return ''
@@ -155,11 +229,14 @@ def kept_build(folder):
 
 class Config:
     """The player's own settings, in one file apart from the games: the switches, the copies of the game they
-    added by hand, where the game's files were read from last."""
+    added by hand, where the game's files were read from last, what was last written to (or taken from) the
+    settings file of each Longshot game ("game_ini"), and where the in-game tab is built ("tab_root"). Fields it
+    does not know are kept as they are when it saves."""
 
     def __init__(self, path=None):
         self.path = path or os.path.join(config_dir(), 'config.json')
         data = install.read_json(self.path) or {}
+        self.data = data
         copies = data.get('copies') if isinstance(data.get('copies'), list) else []
         self.copies = [dict(kind=c['kind'], path=c['path']) for c in copies
                        if isinstance(c, dict) and c.get('kind') in ('emulator', 'hookshot')
@@ -168,6 +245,23 @@ class Config:
         self.source = data.get('source') if isinstance(data.get('source'), str) else ''
         programs = data.get('programs') if isinstance(data.get('programs'), list) else []
         self.programs = [p for p in programs if isinstance(p, str) and p]
+        # normcase(a Longshot game's longshot_options.ini) -> {key: value}: the switches this app last wrote there
+        # or took from there (only writes that went through count)
+        self.game_ini = self.inis_of(data)
+        self.tab_root = self.root_of(data)
+        # as read: save() writes only what this instance changed of these two, and keeps what another program
+        # (the window, install.py) wrote there meanwhile
+        self.had_ini, self.had_root = {k: dict(v) for k, v in self.game_ini.items()}, self.tab_root
+
+    @staticmethod
+    def inis_of(data):
+        inis = data.get('game_ini') if isinstance(data.get('game_ini'), dict) else {}
+        return {k: {key: n for key, n in v.items() if key in options.INDEX and type(n) is int}
+                for k, v in inis.items() if isinstance(k, str) and isinstance(v, dict)}
+
+    @staticmethod
+    def root_of(data):
+        return data.get('tab_root') if isinstance(data.get('tab_root'), str) else ''
 
     def values(self):
         """The switches as the player set them; None when they never set any."""
@@ -183,10 +277,34 @@ class Config:
     def set_values(self, values):
         self.options = {o['key']: v for o, v in zip(options.OPTIONS, settings.clean(values))}
 
+    def record_ini(self, path, got):
+        """Remember what a game's settings file holds now that this app wrote there or took from there."""
+        self.game_ini[ini_key(path)] = dict(got)
+
     def save(self):
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
-        install.write_json(self.path, dict(format=1, options=self.options, copies=self.copies, source=self.source,
-                                           programs=self.programs))
+        now = install.read_json(self.path)
+        now = now if isinstance(now, dict) else {}
+        out = dict(now or self.data)        # (fields of a newer version of the app stay)
+        inis = self.inis_of(now)            # what is there now, with what this instance changed put over it
+        for k, v in self.game_ini.items():
+            if self.had_ini.get(k) != v or k not in inis:
+                inis[k] = dict(v)
+        root = self.tab_root if self.tab_root != self.had_root else self.root_of(now)
+        out.update(format=1, options=self.options, copies=self.copies, source=self.source, programs=self.programs,
+                   game_ini=inis)
+        if root:
+            out['tab_root'] = root
+        else:
+            out.pop('tab_root', None)
+        install.write_json(self.path, out)
+        self.data, self.game_ini, self.tab_root = out, inis, root
+        self.had_ini, self.had_root = {k: dict(v) for k, v in inis.items()}, root
+
+
+def ini_key(path):
+    """How config.json's "game_ini" names a settings file."""
+    return os.path.normcase(os.path.abspath(path))
 
 
 # ---- an emulator ----
@@ -289,9 +407,13 @@ class Emulator:
         except OSError:
             return False
 
+    def save_all(self, values):
+        """(saved, what happened to a game's settings file): an emulator has none."""
+        return self.save(values), None
+
     def install(self, values=None, game=None, log=print, copies=()):
         """Put the mod in, or replace the one that is there. `game`: the game's code to fit it to; without it
-        the mod is installed for the version it was made for, or fitted to the code a Hookshot game folder
+        the mod is installed for the version it was made for, or fitted to the code that a port's game folder
         among `copies` keeps when the emulator runs another version."""
         ran = self.game_build()
         known = nominal()[1]
@@ -302,7 +424,8 @@ class Emulator:
                     'the game in %s is another version (build %s) than the one this mod was made for (build %s). '
                     'With the game\'s own files, your dump of that version, the mod can be fitted to it'
                     % (self.name, ran[:16], known[:16]))
-            log('Fitting the mod to the game code that a Hookshot game folder keeps (build %s).' % ran[:16])
+            log('Fitting the mod to the game code that a Hookshot, Longshot or ReLink game folder keeps (build %s).'
+                % ran[:16])
         fit = install.Fit(game)
         if ran and not same_id(ran, fit.build_id):
             log('Note: %s last ran the game as build %s, and these game files are build %s. If the mod does not '
@@ -369,23 +492,72 @@ class Emulator:
         return []
 
 
-# ---- a Hookshot game folder ----
+# ---- the game folder of a PC port: Hookshot, Longshot or ReLink ----
 
 class Hookshot:
-    """The game as Hookshot Builder made it for the PC: a folder with the game, and the code it was built from."""
-    kind = 'hookshot'
+    """The game as a port's builder made it for the PC: a folder with the game, and the code it was built from.
+    `port` (ports.py) says whose folder it is, Hookshot's, Longshot's or ReLink's; the folder itself says so when
+    it is not given."""
+    kind = 'hookshot'                   # (of any port: the player's settings file knows them by this word)
 
-    def __init__(self, path, by_hand=False):
+    def __init__(self, path, by_hand=False, port=None):
         self.path = os.path.abspath(path)
         self.name = os.path.basename(self.path) or self.path
+        self.port = port or ports.of(self.path)
         self.mods_dir = os.path.join(self.path, 'mods')
         self.by_hand = by_hand
+        self.ini_result = None          # what the last install did to the game's settings file (save_ini())
 
     def title(self):
-        return 'Hookshot: ' + self.name
+        return ports.title(self.port, self.path)
+
+    def longshot(self):
+        """True for a Longshot game folder: its game keeps the switches in its settings file too (the in-game
+        tab), and takes them from there when it starts."""
+        return self.port is ports.LONGSHOT
+
+    def ini(self):
+        """The settings file (longshot_options.ini) the game of this folder reads; None for Hookshot."""
+        return gameini.path_for(self.path) if self.longshot() else None
+
+    def baked(self):
+        """The switches as the built game (image.bin) holds them, as the game starts with them: (the block's
+        count, opt[:count]). The kept module's when image.bin has no block; None when neither has one."""
+        for path in (os.path.join(self.path, 'image.bin'), self.module()):
+            got = settings.read_file(path)
+            if got and got[1]['count']:
+                return got[1]['count'], got[1]['opt'][:got[1]['count']]
+        return None
+
+    def save_ini(self, values):
+        """Write the switches that were just baked into this Longshot folder's image.bin into its game's settings
+        file as well: every switch, and ootmods_base (the CRC of the switches as the block holds them). Returns
+        (the file, {key: value}) when the file holds them now; None when there is nothing to write (Hookshot, no
+        block in image.bin); 'later' while a game that reads the file runs (it owns the file then: it is written
+        once that game has closed); False when the file could not be written."""
+        if not self.longshot():
+            return None
+        got = settings.read_file(os.path.join(self.path, 'image.bin'))
+        if not got or not got[1]['count']:
+            return None
+        path = self.ini()
+        if self.ini_busy(path):
+            return 'later'
+        vals = settings.clean(values)
+        if not gameini.write(path, vals, gameini.base_of(vals, got[1]['count'])):
+            return False
+        return path, gameini.as_dict(vals)
+
+    def ini_busy(self, path=None):
+        """Does a running game own this Longshot folder's settings file now? Its own game; for a file that
+        several games share (the launcher's user folder, HOS_OPTIONS_FILE) any running Longshot game."""
+        path = path or self.ini()
+        if gameini.beside(self.path, path):
+            return bool(self.running())
+        return bool(live.port_running(ports.LONGSHOT))
 
     def module(self):
-        return os.path.join(self.path, install.KEPT, place.MODULE_NAME)
+        return os.path.join(install.kept_dir(self.path), place.MODULE_NAME)
 
     def state(self):
         return install.hookshot_state(self.path)
@@ -398,8 +570,19 @@ class Hookshot:
 
     def save(self, values):
         """Set the switches the game starts with: in the code it is built from, and in the built game."""
+        ok = self.save_all(values)[0]
+        return bool(ok) and ok != 'later'
+
+    def save_all(self, values):
+        """save(), and for Longshot the game's settings file after image.bin: (saved, save_ini()'s answer, None
+        when image.bin was not written). A Longshot folder whose game runs is held: ('later', 'later'), nothing
+        written. Its game gets the switches through the live push, and its tab keeps them in the settings file
+        with the CRC of image.bin as the game started; a bake now would make the tab's later changes look older
+        than image.bin. The kept module, image.bin and the settings file get the switches once it has closed."""
+        if self.longshot() and self.values() is not None and self.running():
+            return 'later', 'later'
         kept, image = install.hookshot_save(self.path, values)
-        return kept or image
+        return kept or image, (self.save_ini(values) if image else None)
 
     def running(self):
         return live.hookshot_running(self.path)
@@ -412,7 +595,7 @@ class Hookshot:
         """What the folder says about the builder that made it: {'version': ..., 'builder': ...}."""
         out = {}
         try:
-            with open(os.path.join(self.path, 'hookshot_version.txt'), encoding='utf-8', errors='replace') as f:
+            with open(os.path.join(self.path, self.port.version_file), encoding='utf-8', errors='replace') as f:
                 for line in f:
                     key, sep, value = line.strip().partition('=')
                     if sep:
@@ -424,77 +607,99 @@ class Hookshot:
     def tools(self):
         """The builder that can build this folder: (its tools folder, its version, True when that is the
         version the folder was built with)."""
+        port = self.port
         ver = self.version()
         want = ver.get('version', '')
         tried = []
         if ver.get('builder'):
             tried.append(os.path.join(os.path.dirname(ver['builder']), 'tools'))
-        home = builder_home()
-        if home and want:
-            tried.append(os.path.join(home, 'versions', want, 'HookshotBuilder', 'tools'))
-        for tools in tried + builder_tools():
+        for tools in tried + port.tools_of(want) + port.tools():
             if usable(tools):
                 have = first_line(os.path.join(tools, 'version.txt'))
                 return tools, have, bool(have) and have == want
-        raise BuildElsewhere('no Hookshot Builder was found on this PC to build %s with' % self.path,
-                             'build the game again with Hookshot Builder itself, from the same game files and '
-                             'into the same folder')
+        raise BuildElsewhere('no %s was found on this PC to build %s with' % (port.builder, self.path),
+                             'build the game again with %s itself, from the same game files and into the same '
+                             'folder' % port.app)
 
     def build_plan(self, other_builder=False):
         """What building this folder again runs: (command, the folder to run it in, its environment, the file
         the builder writes its output to). Raises when the folder cannot be built, or should not be."""
+        port = self.port
         if self.running():
             raise install.InstallError('the game in %s is running: close it first' % self.path)
-        if not os.path.isfile(os.path.join(self.path, install.KEPT, 'main')) \
+        if not os.path.isfile(os.path.join(install.kept_dir(self.path), 'main')) \
                 or not os.path.isdir(os.path.join(self.path, 'romfs')):
             raise install.InstallError('%s does not keep what a build needs (the game\'s code and files): build '
-                                       'the game from your dump with Hookshot Builder first' % self.path)
+                                       'the game from your dump with %s first' % (self.path, port.app))
         tools, have, same = self.tools()
         ver = self.version()
         if not same and not other_builder:
-            raise OtherBuilder('this game was built with Hookshot Builder %s, and the builder on this PC is %s: '
+            raise OtherBuilder('this game was built with %s %s, and the builder on this PC is %s: '
                                'building the game again also updates it to %s'
-                               % (ver.get('version') or 'of an unknown version', have or 'another version',
-                                  have or 'that version'))
-        env = dict(os.environ, HOOKSHOT_NO_UPDATE_CHECK='1')
-        # The game's own update offer starts the builder named in hookshot_version.txt, and a build writes that
-        # line only from these two variables.
+                               % (port.builder, ver.get('version') or 'of an unknown version',
+                                  have or 'another version', have or 'that version'))
+        if os.path.isfile(os.path.join(self.path, port.home_mark)):
+            # (a build that is not started by that builder takes the folder's tie to it away)
+            raise BuildElsewhere('this game belongs to a portable %s, and a build from here would cut it loose '
+                                 'from that builder' % port.builder,
+                                 'build the game again in that builder itself, from the same game files and '
+                                 'into the same folder')
+        env = dict(os.environ)
+        for key, value in port.build_env().items():         # what the player set for builds in the port's launcher
+            env.setdefault(key, value)
+        env.update(port.tools_env(tools))                   # the folders that came with the builder's tools
+        env[port.env + 'NO_UPDATE_CHECK'] = '1'
+        # The game's own update offer starts the builder named in the folder's version file, and a build writes
+        # that line only from these two variables.
         exe, args = ver.get('builder', ''), ver.get('builder_args', '')
         if exe and not os.path.isfile(exe):                 # that builder is gone: the one that builds it now
-            exe, args = os.path.join(os.path.dirname(tools), 'HookshotBuilder.exe'), ''
+            exe, args = port.builder_exe(tools), ''
             if not os.path.isfile(exe):
                 exe = ''
-        for key, value in (('HOOKSHOT_BUILDER_EXE', exe), ('HOOKSHOT_BUILDER_ARGS', args)):
+        for key, value in ((port.env + 'BUILDER_EXE', exe), (port.env + 'BUILDER_ARGS', args)):
             if value:
                 env[key] = value
             else:
                 env.pop(key, None)
-        # A game built with NVIDIA DLSS keeps it only when the build is given NVIDIA's files again.
-        if os.path.isfile(os.path.join(self.path, 'ngx', 'nvngx_dlss.dll')) and not env.get('HOOKSHOT_NGX_SDK'):
-            sdk = dlss_sdk(tools)
-            if not sdk:
+        # A game built with NVIDIA DLSS keeps it only when the build is given NVIDIA's files again. A launcher
+        # whose DLSS switch is on builds its next game with DLSS (ReLink's), and so does a build from here.
+        dlss = os.path.isfile(os.path.join(self.path, 'ngx', 'nvngx_dlss.dll'))
+        if (dlss or port.dlss_wanted()) and not env.get(port.env + 'NGX_SDK'):
+            sdk = dlss_sdk(port, tools)
+            if sdk:
+                env[port.env + 'NGX_SDK'] = sdk
+            elif dlss:
                 raise BuildElsewhere(
                     'this game was built with NVIDIA DLSS, and a build from here would leave DLSS out',
-                    'build the game again in Hookshot Builder itself, from the same game files and into the same '
-                    'folder, with DLSS ticked')
-            env['HOOKSHOT_NGX_SDK'] = sdk
+                    'build the game again in %s itself, from the same game files and into the same folder, with '
+                    'DLSS ticked' % port.app)
+        # A game built with AMD FSR is built with it again by itself; AMD's files for it are where the
+        # builder fetched them to.
+        if os.path.isfile(os.path.join(self.path, port.fsr_mark)) and not env.get(port.env + 'FFX_SDK'):
+            for folder in port.sdks(tools, 'ffx-sdk'):
+                if os.path.isdir(folder):
+                    env[port.env + 'FFX_SDK'] = folder
+                    break
         os.makedirs(config_dir(), exist_ok=True)
-        out = os.path.join(config_dir(), 'hookshot-build.log')
+        out = os.path.join(config_dir(), port.key + '-build.log')
         cmd = [os.path.join(tools, 'python', 'python.exe'), '-I', '-u', 'nx2/make_game.py', '--update', self.path,
                '--log', out]
+        work = port.work()
+        if work:                    # where the port's launcher builds: only what changed is compiled again
+            cmd += ['--work', work]
         return cmd, tools, env, out
 
     def run_build(self, plan, log=print):
         cmd, cwd, env, out = plan
-        log('Building the game in %s again with Hookshot Builder. This takes about a quarter of an hour.'
-            % self.path)
+        log('Building the game in %s again with %s. This takes about a quarter of an hour.'
+            % (self.path, self.port.builder))
         tail = []
         try:
             proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT,
                                     creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         except OSError as e:
-            raise install.InstallError('Hookshot Builder could not be started: %s' % e)
+            raise install.InstallError('%s could not be started: %s' % (self.port.builder, e))
         with proc:
             asked = False               # (Ctrl+C on the command line. The builder has no console to hear it.)
             while True:
@@ -512,7 +717,7 @@ class Hookshot:
                         end_tree(proc)
                         raise install.InstallError(
                             'the build was stopped before it was done. The game in %s may be half built: build '
-                            'it again before you play ("build" here, or in Hookshot Builder)' % self.path)
+                            'it again before you play ("build" here, or in %s)' % (self.path, self.port.app))
                     asked = True
                     log('The build goes on: a build that is stopped can leave the game folder half made. Press '
                         'Ctrl+C once more to stop it all the same.')
@@ -542,13 +747,16 @@ class Hookshot:
         if not build:
             if self.state()[0] != 'ok':     # (it is 'ok' when the built game holds this very mod already)
                 log('The mod is in the code this game folder is built from. It gets into the game with the next '
-                    'build: "build" here, or an update of the game in Hookshot Builder.')
+                    'build: "build" here, or an update of the game in %s.' % self.port.app)
             return fit
         self.run_build(plan, log)
         state = self.state()[0]
         if state != 'ok':
             raise install.InstallError('the build finished, but the game it made does not hold the mod (%s). '
                                        'The builder\'s output is in %s' % (HOOKSHOT_TEXT[state][0], plan[3]))
+        # The build baked the switches into image.bin: the game's settings file gets them too (Longshot).
+        baked = self.values()
+        self.ini_result = self.save_ini(baked) if baked else None
         return fit
 
     def remove(self, log=print, build=True, other_builder=False):
@@ -574,7 +782,7 @@ class Hookshot:
         return {}
 
     def mods(self):
-        """The other mods in the game folder: [(name, is it on)]. Hookshot skips a mod whose folder name starts
+        """The other mods in the game folder: [(name, is it on)]. The game skips a mod whose folder name starts
         with - or _."""
         out = {}
         for n in subdirs(self.mods_dir):
@@ -609,13 +817,9 @@ class Hookshot:
             raise install.InstallError('the mod "%s" cannot be renamed (is the game running?): %s' % (name, e))
 
 
-def dlss_sdk(tools):
-    """The folder with NVIDIA's DLSS files that a Hookshot Builder fetched, or None."""
-    home = builder_home()
-    tried = [os.path.join(os.path.dirname(tools), 'ngx-sdk'), os.path.join(tools, 'ngx-sdk')]
-    if home:
-        tried += [os.path.join(home, 'ngx-sdk'), os.path.join(home, 'versions', 'ngx-sdk')]
-    for folder in tried:
+def dlss_sdk(port, tools):
+    """The folder with NVIDIA's DLSS files that a port's builder fetched, or None."""
+    for folder in port.sdks(tools):
         for at, _, files in os.walk(folder):
             if 'nvngx_dlss.dll' in files:
                 return folder
@@ -649,7 +853,7 @@ def nominal():
 
 
 def kept_game(build_id, copies):
-    """The game's code of one build, from a Hookshot game folder that keeps it; None when none of them does."""
+    """The game's code of one build, from a port's game folder that keeps it; None when none of them does."""
     for c in copies:
         if c.kind == 'hookshot' and same_id(kept_build(c.path), build_id):
             try:
@@ -683,12 +887,12 @@ def classify(folder, by_hand=True):
     """The copy of the game a folder is. Raises install.InstallError when it is none."""
     p = os.path.abspath(folder)
     base = os.path.basename(p).lower()
-    if base == 'bin' and os.path.isfile(os.path.join(p, 'hookshot.exe')):
-        p = os.path.dirname(p)
+    if base == 'bin' and any(os.path.isfile(os.path.join(p, port.exe)) for port in ports.PORTS):
+        p = os.path.dirname(p)                  # (the folder of the game's exe, inside the game folder)
         base = os.path.basename(p).lower()
-    if os.path.isfile(os.path.join(p, install.KEPT, 'main')) or os.path.isfile(os.path.join(p, 'hookshot.exe')) \
-            or os.path.isfile(os.path.join(p, 'bin', 'hookshot.exe')):
-        return Hookshot(p, by_hand)
+    port = ports.find(p)
+    if port:
+        return Hookshot(p, by_hand, port)
     if base == TITLE.lower() and os.path.basename(os.path.dirname(p)).lower() == 'load':
         return Emulator(p, by_hand)
     if base == 'load':
@@ -696,12 +900,16 @@ def classify(folder, by_hand=True):
     for data in (p, os.path.join(p, 'user')):
         if os.path.isdir(os.path.join(data, 'load')):
             return Emulator(os.path.join(data, 'load', TITLE), by_hand)
-    raise install.InstallError('%s is not a Hookshot game folder, and not an emulator\'s data folder (the one with '
-                               '"load" and "nand" in it; the emulator opens it from its File menu)' % p)
+    raise install.InstallError('%s is not a Hookshot, Longshot or ReLink game folder, and not an emulator\'s data '
+                               'folder (the one with "load" and "nand" in it; the emulator opens it from its File '
+                               'menu)'
+                               % p)
 
 
 def discover(config):
-    """Every copy of the game: the emulators found on this PC, then the copies the player added."""
+    """Every copy of the game: the emulators found on this PC, the copies the player added, then the game
+    folders that a port's launcher made (they come last, so that the copies before them keep their numbers;
+    for the same reason the oldest port's come first, and a port supported later lists its folders after them)."""
     out, seen = [], set()
 
     def add(copy):
@@ -717,6 +925,10 @@ def discover(config):
                 add(emu)                # it has mods for this game, or has run it
     for c in config.copies:
         add(Hookshot(c['path'], True) if c['kind'] == 'hookshot' else Emulator(c['path'], True))
+    for port in reversed(ports.PORTS):          # (PORTS is newest first)
+        for folder in port.builds():
+            if ports.find(folder) is port:      # (a folder of its list that holds no game is no copy)
+                add(Hookshot(folder, False, port))
     return out
 
 
@@ -758,12 +970,12 @@ def forget_copy(config, copy):
 
 def adopt_running(config, games):
     """Add the copies of the game that run now and are not in the list yet (games: what live.Live.poll gave):
-    a Hookshot game's folder, and the data folder a portable emulator keeps beside its exe. True when one was
-    added."""
+    the game folder of a port's game, and the data folder a portable emulator keeps beside its exe. True when
+    one was added."""
     known = {os.path.normcase(c.path) for c in discover(config)}
     new = []
     for r in games:
-        if r.kind == 'hookshot' and r.folder and os.path.isfile(os.path.join(r.folder, install.KEPT, 'main')):
+        if r.kind == 'hookshot' and r.folder and os.path.isfile(os.path.join(install.kept_dir(r.folder), 'main')):
             new.append(dict(kind='hookshot', path=os.path.abspath(r.folder)))
         elif r.kind == 'emulator' and r.path and r.found():
             load = os.path.join(os.path.dirname(os.path.abspath(r.path)), 'user', 'load')
@@ -786,15 +998,54 @@ def status(copy):
     return dict(state=state, rec=rec, text=text, action=action, missing=missing)
 
 
+# ReLink's own Item wheel and Cycle items (its in-game Insert menu, Gameplay tab; both off by default) read L and R
+# before the game does: with Cycle items on, L is kept from the game while it may still be a tap (a quarter of a
+# second), and a tap changes the item on ZR instead; the Item wheel takes ZL and both sticks while it is open.
+WHEEL_NOTE = ("ReLink's %s is on: it takes L and R before the game sees them, so Z-targeting with L starts late or "
+              "not at all. Turn it off in ReLink's in-game menu (Insert, Gameplay).")
+
+
+def key_values(path):
+    """A file of name=value lines as {name: value} (the last line of a name counts); {} when it is not there."""
+    out = {}
+    try:
+        with open(path, encoding='utf-8-sig', errors='replace') as f:
+            for line in f:
+                name, sep, value = line.strip().partition('=')
+                if sep and name.strip():
+                    out[name.strip()] = value.strip()
+    except OSError:
+        pass
+    return out
+
+
+def relink_wheel(folder):
+    """Which of ReLink's own L and R features are on in a ReLink game folder: ['Item wheel', 'Cycle items'] or a
+    part of it. A line in relink_env.txt (HOS_ITEM_WHEEL, HOS_CYCLE_ITEMS; the game puts them into its
+    environment) decides over the menu's row in relink_options.ini (item_wheel, cycle_items)."""
+    rows = key_values(os.path.join(folder, 'relink_options.ini'))
+    env = key_values(os.path.join(folder, 'relink_env.txt'))
+    return [label for label, row, name in (('Item wheel', 'item_wheel', 'HOS_ITEM_WHEEL'),
+                                           ('Cycle items', 'cycle_items', 'HOS_CYCLE_ITEMS'))
+            if env.get(name, rows.get(row, '0')) not in ('', '0')]
+
+
+def port_notes(copy):
+    """What the player should know about a port's own features that get in the mod's way: [text]."""
+    if copy.kind != 'hookshot' or copy.port is not ports.RELINK:
+        return []
+    on = relink_wheel(copy.path)
+    return [WHEEL_NOTE % ' and '.join(on)] if on else []
+
+
 def installed(copy):
     return copy.values() is not None
 
 
 # ---- the switches ----
 
-def start_values(config, copies):
-    """The switches to show and to install with: the player's, else those of a copy that has the mod, else the
-    starting ones."""
+def plain_values(config, copies):
+    """The player's switches, else those of a copy that has the mod, else the starting ones."""
     values = config.values()
     if values:
         return values
@@ -805,27 +1056,145 @@ def start_values(config, copies):
     return settings.defaults()
 
 
+def longshots(copies):
+    return [c for c in copies if c.kind == 'hookshot' and c.longshot()]
+
+
+def ini_news(config, copies):
+    """The Longshot settings files whose switches were changed in the game (its OoT Mods tab) since this app last
+    wrote them or took them: [(when the file was written, its path, {key: value})], the newest first. A file
+    counts when its ootmods_ lines differ from what config.json's "game_ini" remembers of it (or it has lines
+    and no record), and its ootmods_base is absent (an older file) or the CRC of the switches the copy's block
+    holds now. A base that is not that was written for an image.bin that has been baked again since: the bake
+    is newer, and the file is not taken. A file that a running game owns is left for after that game has closed
+    (a running Longshot copy is held, so its image.bin still has the CRC the tab writes then)."""
+    out, seen = [], set()
+    for c in longshots(copies):
+        path = c.ini()
+        key = ini_key(path)
+        if key in seen:
+            continue
+        got, base = gameini.read_all(path)
+        if not got or config.game_ini.get(key) == got:
+            continue
+        if c.ini_busy(path):
+            continue                # (a running game owns it: its changes come through the live look, and the
+            #                          file is read once the game has closed)
+        if base is not None:
+            baked = c.baked()
+            if baked is None or gameini.base_of(baked[1], baked[0]) != base:
+                continue            # (another copy that reads the same file may still match)
+        seen.add(key)
+        out.append((changed(path), path, got))
+    out.sort(key=lambda n: n[0], reverse=True)
+    return out
+
+
+def take_ini(config, copies):
+    """Take the switches a Longshot game's settings file got in the game (ini_news; of several, the newest
+    file's): they become the player's switches and are remembered as what that file holds. Returns (the
+    switches, the file), or None when no file was changed. The caller gives them to every copy."""
+    news = ini_news(config, copies)
+    if not news:
+        return None
+    values = gameini.apply(news[0][2], plain_values(config, copies))
+    config.set_values(values)
+    for _, path, got in news:           # (the older ones too: they lost, and are not taken again next time)
+        config.record_ini(path, got)
+    config.save()
+    return values, news[0][1]
+
+
+def start_values(config, copies, take=True):
+    """The switches to show and to install with: those a Longshot game's settings file got in the game since
+    (take_ini; take=False: shown, and nothing written), else the player's, else those of a copy that has the
+    mod, else the starting ones."""
+    if take:
+        got = take_ini(config, copies)
+        if got:
+            return got[0]
+    else:
+        news = ini_news(config, copies)
+        if news:
+            return gameini.apply(news[0][2], plain_values(config, copies))
+    return plain_values(config, copies)
+
+
+def live_take(before, pushed, now, current):
+    """Did a running Longshot game's block change in a way this app did not cause (its OoT Mods tab, or the
+    tab's push at start)? before: the switches as last seen in that game (on the first look: as its image.bin
+    holds them, which the game started with; None when unknown, and the first look then only sets it); pushed:
+    what this app last wrote into that game (None: nothing yet); now: the block's switches now (opt[:count]);
+    current: the app's switches. Returns the switches to take, or None."""
+    if not now or before is None:
+        return None
+    now = list(now)
+    if now == list(before)[:len(now)]:
+        return None                     # no change
+    if pushed is not None and now == list(pushed)[:len(now)]:
+        return None                     # the app's own write
+    if now == list(current)[:len(now)]:
+        return None                     # nothing new for the app
+    return now
+
+
+def live_merge(before, take, current):
+    """The app's switches with only those that live_take() says the game changed (take differs from before there)
+    put over them: a switch the app changed and has not written into the game yet stays."""
+    before = list(before)
+    out = list(current)
+    for i, v in enumerate(take):
+        if i >= len(before) or v != before[i]:
+            out[i] = v
+    return settings.clean(out)
+
+
 UNSAVED = 'the switches could not be saved (is a file of the mod in use, or write-protected?)'
+INI_UNSAVED = 'the game\'s settings file (longshot_options.ini) could not be written'
+LATER = 'the game runs: its files get the switches once it has closed'
 
 
-def spread_values(copies, values, running=None, skip=()):
+def spread_values(copies, values, running=None, skip=(), report=None):
     """Set the switches in every copy that has the mod (but those whose folder, as os.path.normcase gives it,
     is in `skip`), and (running: a live.Live that was polled) in the games that run now. Returns what was
-    done: [text]."""
+    done: [text]. report (a dict) is given: 'ini' {ini_key: {key: value}} the Longshot settings files that hold
+    the switches now; 'later' [folder] the Longshot copies whose game runs (their file waits for it to close);
+    'pushed' {pid: switches} what was written into each running game."""
     values = settings.clean(values)
     done = []
+    inis, later, pushed = {}, [], {}
     for c in copies:
         if os.path.normcase(c.path) in skip:
             continue
-        if c.save(values):
+        ok, ini = c.save_all(values)
+        if ok == 'later':
+            done.append('%s: %s' % (c.title(), LATER))
+        elif ok:
             done.append('%s: saved' % c.title())
         elif c.values() is not None:        # the mod is there, and its file did not take them
             done.append('%s: %s' % (c.title(), UNSAVED))
+        if isinstance(ini, tuple):
+            inis[ini_key(ini[0])] = ini[1]
+        elif ini == 'later':
+            later.append(c.path)
+        elif ini is False:
+            done.append('%s: %s' % (c.title(), INI_UNSAVED))
     if running is not None:
         for r, ok in running.push(values):
+            if ok:
+                pushed[r.pid] = list(values[:r.count])
             done.append('%s: %s' % (r.label(), 'changed in the running game' if ok
                                     else 'the running game could not be changed'))
+    if report is not None:
+        report.update(ini=inis, later=later, pushed=pushed)
     return done
+
+
+def record(config, report):
+    """Remember the settings files a spread_values() report says were written. True when there was one."""
+    for key, got in (report.get('ini') or {}).items():
+        config.game_ini[key] = dict(got)
+    return bool(report.get('ini'))
 
 
 def give_values(config, copies, values, running=None):
@@ -834,7 +1203,126 @@ def give_values(config, copies, values, running=None):
     values = settings.clean(values)
     config.set_values(values)
     config.save()
-    return spread_values(copies, values, running)
+    report = {}
+    done = spread_values(copies, values, running, report=report)
+    if record(config, report):
+        config.save()
+    return done
+
+
+# ---- the OoT Mods tab in Longshot's own menu (longshot_tab/retab.py does the work) ----
+
+RETAB = 'OOTMODS_RETAB'             # names another retab.py (tests use a stand-in)
+TAB_CODES = {0: 'tab', 1: 'stock', 2: 'old', 3: 'none'}
+TAB_TEXT = {'tab': 'on', 'stock': 'missing (Longshot was updated?)', 'new': 'not in yet',
+            'old': 'built for another version of Longshot (Longshot was updated?)',
+            'none': 'no Longshot game in this folder'}
+TAB_MISSING = ('stock', 'old')      # the states "Add the in-game tab again" mends
+
+
+def retab_script():
+    return os.environ.get(RETAB) or os.path.join(REPO, 'longshot_tab', 'retab.py')
+
+
+def tab_tools():
+    """True when the in-game tab's tools (retab_script()) are there. In a copy of the mod without longshot_tab/, the
+    window and install.py say nothing about the tab."""
+    return os.path.isfile(retab_script())
+
+
+def plain_python():
+    """This Python, as the program that has a console (the window runs under pythonw.exe)."""
+    exe = sys.executable or 'python'
+    folder, name = os.path.split(exe)
+    plain = os.path.join(folder, 'python.exe')
+    return plain if name.lower() == 'pythonw.exe' and os.path.isfile(plain) else exe
+
+
+def retab_cmd(what, copy, root=''):
+    """The command line of retab.py for one Longshot copy: what = status, add or undo. root: the folder the tab
+    is built in (config.json "tab_root"; '' for retab's own default)."""
+    cmd = [plain_python(), '-I', retab_script(), what, '--game', copy.path]
+    if what == 'status':
+        cmd.append('--json')
+    if what in ('status', 'add') and root:
+        cmd += ['--root', root]
+    return cmd
+
+
+def had_tab(copy):
+    """Did this Longshot folder have the in-game tab once? retab keeps Longshot's own renderer beside it then."""
+    return os.path.isfile(os.path.join(copy.path, 'bin', 'longshot_vk.dll.stock'))
+
+
+def tab_status(copy, root='', timeout=120):
+    """How the in-game tab stands in a Longshot copy: dict(state, tag, dll_sha256, message, had). state is one of
+    TAB_TEXT's but 'new', or 'unknown' when retab.py cannot say; had: the folder had the tab once (had_tab()).
+    root: config.json "tab_root" ('' for retab's own default), where retab looks for the build it put in."""
+    script = retab_script()
+    if not os.path.isfile(script):
+        return dict(state='unknown', tag=None, dll_sha256=None,
+                    message='the tab\'s tools are not there (%s)' % script)
+    try:
+        proc = subprocess.run(retab_cmd('status', copy, root), cwd=REPO, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout,
+                              creationflags=NO_WINDOW)
+    except (OSError, subprocess.SubprocessError) as e:
+        return dict(state='unknown', tag=None, dll_sha256=None, message='retab.py could not be run: %s' % e)
+    lines = [l.strip() for l in proc.stdout.decode('utf-8', 'replace').splitlines() if l.strip()]
+    got = {}
+    for line in reversed(lines):
+        try:
+            got = json.loads(line)
+        except ValueError:
+            continue
+        break
+    got = got if isinstance(got, dict) else {}
+    state = got.get('state') if got.get('state') in TAB_TEXT else TAB_CODES.get(proc.returncode, 'unknown')
+    message = got.get('message') if isinstance(got.get('message'), str) else (lines[-1] if lines else '')
+    if state == 'unknown' and not message:
+        message = 'retab.py ended with code %s' % proc.returncode
+    return dict(state=state, tag=got.get('tag'), dll_sha256=got.get('dll_sha256'), message=message,
+                had=had_tab(copy))
+
+
+def tab_text(st):
+    """The line the window shows for a tab_status()."""
+    if st is None:
+        return 'In-game tab: checking ...'
+    if st['state'] == 'stock' and not st.get('had', True):
+        return 'In-game tab: ' + TAB_TEXT['new']
+    if st['state'] in TAB_TEXT:
+        return 'In-game tab: ' + TAB_TEXT[st['state']]
+    return 'In-game tab: cannot be checked (%s)' % (st.get('message') or 'no answer')
+
+
+def tab_button(st):
+    """The words of the button that adds the tab for a tab_status()."""
+    new = st and st['state'] == 'stock' and not st.get('had', True)
+    return 'Add the in-game tab' if new else 'Add the in-game tab again'
+
+
+def run_retab(what, copy, root='', log=print):
+    """Run retab.py add or undo for one Longshot copy, passing its lines to log. Returns (its exit code, its
+    last line). Refuses while the copy's game runs."""
+    if copy.running():
+        return 1, 'the game in %s is running: close it first' % copy.path
+    script = retab_script()
+    if not os.path.isfile(script):
+        return 1, 'the tab\'s tools are not there (%s)' % script
+    last = ''
+    try:
+        proc = subprocess.Popen(retab_cmd(what, copy, root), cwd=REPO, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=NO_WINDOW)
+    except OSError as e:
+        return 1, 'retab.py could not be started: %s' % e
+    with proc:
+        for raw in proc.stdout:
+            line = raw.decode('utf-8', 'replace').rstrip()
+            if line:
+                last = line
+                log(line)
+    return proc.returncode, last
 
 
 def remembered_game(config, copy):
@@ -863,10 +1351,10 @@ def files_state(copy):
     return 'broken' if stamp.get('broken') else stamp.get('trees') is True
 
 
-def files_source(copy, copies, given='', remembered=''):
-    """The game's files to make the hookshot targets from: (the files, where they are). In this order: the dump
-    or folder that is given, the copy's own files, those of a Hookshot game folder among the copies (one with
-    the version of the game the copy runs, if there is one), the dump or folder that was given the last time."""
+def files_source(copy, copies, given='', remembered='', what='the hookshot targets are'):
+    """The game's files to make the hookshot targets (or the look) from: (the files, where they are). In this
+    order: the dump or folder that is given, the copy's own files, those of a port's game folder among the copies
+    (one with the version of the game the copy runs, if there is one), the dump or folder given the last time."""
     def opened(path):
         src = sources.open_source(path)
         if src.romfs is None:
@@ -884,8 +1372,8 @@ def files_source(copy, copies, given='', remembered=''):
         return others[0].romfs(), others[0].path
     if remembered and os.path.exists(remembered):
         return opened(remembered)
-    raise NeedsGame('the hookshot targets are made from the game\'s own files: your dump of the game (.nup), a '
-                    'folder with its romfs, or a Hookshot game folder')
+    raise NeedsGame('%s made from the game\'s own files: your dump of the game (.nup), a folder with its romfs, '
+                    'or a Hookshot, Longshot or ReLink game folder' % what)
 
 
 def build_files(copy, romfs, trees, log=print):
@@ -913,3 +1401,130 @@ def remove_files(copy):
         if os.path.exists(stamp):
             os.remove(stamp)            # first: a folder that cannot be removed whole then counts as half made
         shutil.rmtree(folder)
+
+
+# ---- Dark Link's look and Navi's colour (a mod of game files, made from the player's own game) ----
+
+LOOK_PACKAGES = ('zstandard', 'numpy', 'PIL', 'astc_encoder', 'texture2ddecoder')   # what making it needs
+# their pip names and tested versions (astc_encoder comes from astc-encoder-py)
+REQUIREMENTS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'requirements.txt')
+LOOK_SUPERSEDED = ('DarkLink', 'Nightmare')    # hand-installed Dark Link mods the look replaces (turned off)
+NAVI_CHOICES = ('auto', 'game', 'red', 'blue', 'purple', 'yellow', 'green', 'black')
+NAVI_TEXT = {'auto': 'as the look has it', 'game': "the game's colour", 'red': 'red', 'blue': 'blue',
+             'purple': 'purple', 'yellow': 'yellow', 'green': 'green', 'black': 'black (white glow)'}
+
+
+def look_state(copy):
+    """None (not there), 'broken' (half made), or what it was made with: {'look': bool, 'navi': name, ...}."""
+    folder = os.path.join(copy.mods_dir, LOOK_NAME)
+    if not os.path.lexists(folder):
+        return None
+    try:
+        with open(os.path.join(folder, LOOK_STAMP), encoding='utf-8') as f:
+            stamp = json.load(f)
+    except (OSError, ValueError):
+        return 'broken'
+    made = stamp.get('options') if isinstance(stamp, dict) and stamp.get('kind') == 'ootmods-look' else None
+    return dict(made) if isinstance(made, dict) else 'broken'
+
+
+def look_text(state):
+    if state is None:
+        return 'Off'
+    if state == 'broken':
+        return 'half made (make it again, or remove it)'
+    navi = NAVI_TEXT.get(state.get('navi'), str(state.get('navi')))
+    if state.get('look'):
+        return "Dark Link's look, Navi %s" % navi
+    return 'Navi %s (no Dark Link look)' % navi
+
+
+def look_options(dark, navi):
+    """The look's options for the window's two choices. With the look, the smoke and the sword's red glow are made
+    so that the mod's switches (the Dark Link page) turn them on and off while the game runs."""
+    from .look.options import LookOptions
+    if dark:
+        return LookOptions(look=True, aura='low', glow='low', navi=navi or 'auto')
+    return LookOptions(look=False, aura='off', glow='off', navi=navi or 'auto')
+
+
+# The look is made from this version's files only (look/fingerprints.py). It is also the version the module is made
+# for (nominal()), whose build check_look_version compares with: should the two ever part, the look needs its own.
+LOOK_VERSION = '1.1.1'
+
+
+def check_look_version(copy, dark, navi):
+    """Stop before the look is made for an emulator that last ran another version of the game. The look's files
+    are made from version 1.1.1 alone, and they would come out of a port's game folder (always 1.1.1) all the same,
+    though they do not fit another version. Nothing to check when nothing is left to make (no look, Navi in the
+    game's colour), or when the emulator's log does not say which version it ran."""
+    if copy.kind != 'emulator' or (not dark and (navi or 'auto') in ('auto', 'game')):
+        return
+    ran, known = copy.game_build(), nominal()[1]
+    if ran and not same_id(ran, known):
+        raise install.InstallError(
+            '%s last ran another version of the game (build %s) than the one Dark Link\'s look and Navi\'s colour '
+            'are made for (version %s, build %s). If you play version %s there, start the game in %s once, close it '
+            'and try again.' % (copy.title(), ran[:16], LOOK_VERSION, known[:16], LOOK_VERSION, copy.title()))
+
+
+LOOK_STEPS = {'dl_model': "Dark Link's model", 'armor': 'his tunics and boots', 'weapons': 'his swords and shields',
+              'gear_tex': 'the colours of his gear', 'ocarina': 'his ocarina', 'aura': 'the red smoke',
+              'spin': 'the red spin attack', 'voice': 'his voice', 'navi_colour': "Navi's colour",
+              'aura_prop': 'the switch for the smoke and the glow', 'glow': "the sword's red glow"}
+
+
+def _look_log(log):
+    """The look generator's 'stage <name>' lines as the builder's step lines (the command line and the window show
+    them as a step); every other line as it is."""
+    def say(text):
+        word, _, name = str(text).partition(' ')
+        if word == 'stage' and name and ' ' not in name:
+            log('@@stage 0 Making %s' % LOOK_STEPS.get(name, name))
+        else:
+            log(text)
+    return say
+
+
+def build_look(copy, romfs, dark, navi, supersede=False, log=print):
+    """Make Dark Link's look and Navi's colour in a copy from the game's files (romfs), or take the folder away
+    when nothing is left to make (no look, Navi in the game's colour). supersede: turn off a hand-installed Dark
+    Link or Nightmare mod that is on (its folder is kept). Returns the writer's report, or what happened to the
+    folder when it was taken away."""
+    if copy.running():
+        raise install.InstallError('the game in %s is running: close it first' % copy.path)
+    check_look_version(copy, dark, navi)
+    try:
+        from .look import place
+        from .look.stage import LookError
+    except ImportError as e:
+        try:
+            from .look.stage import PIP_NAMES, install_hint
+            names, hint = ', '.join(PIP_NAMES.get(n, n) for n in LOOK_PACKAGES), install_hint()
+        except ImportError:
+            exe = plain_python()            # the Python this job runs on
+            names = ', '.join(LOOK_PACKAGES)
+            hint = 'Install them with: %s -m pip install -r "%s"' % ('"%s"' % exe if ' ' in exe else exe,
+                                                                      REQUIREMENTS)
+        raise install.InstallError('making the look needs the Python packages %s (%s). %s' % (names, e, hint))
+    try:
+        opts = look_options(dark, navi)
+        os.makedirs(copy.mods_dir, exist_ok=True)
+        return place.install(copy, romfs, opts, supersede=supersede, log=_look_log(log))
+    except (LookError, ValueError) as e:     # a missing package's message carries the pip command (look.stage)
+        raise install.InstallError(str(e))
+
+
+def remove_look(copy):
+    """Take the look's folder away (to the Recycle Bin): only a folder the look generator made."""
+    if copy.running():
+        raise install.InstallError('the game in %s is running: close it first' % copy.path)
+    try:
+        from .look import writer
+        from .look.stage import LookError
+    except ImportError as e:
+        raise install.InstallError('removing the look needs the Python package zstandard (%s)' % e)
+    try:
+        return writer.remove_folder(copy.mods_dir, LOOK_NAME)
+    except (LookError, OSError) as e:
+        raise install.InstallError(str(e))

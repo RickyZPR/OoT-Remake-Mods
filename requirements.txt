@@ -1,4 +1,16 @@
-# Only needed to read a game dump (.nup) when no Hookshot Builder is on the PC. The window itself needs nothing.
-# For Python 3.9 or newer: zbic has no ready-made package for Python 3.8.
+# Every Python package OoT Mods can use. The window itself needs none of them, and a Longshot or Hookshot builder on
+# the PC brings its own copies. Without one, install them with Python 3.12, 3.13 or 3.14 (Pillow 13.0.0 needs 3.11,
+# the tested numpy 2.5.3 needs 3.12, and zstandard has no ready-made package for 3.15 yet). Name the version, as
+# "py -3" alone takes the newest Python on the PC. In a Command Prompt in the mod's folder:
+#     py -3.14 -m pip install -r requirements.txt
+#
+# Reading a game dump (.nup): zstandard and zbic. These two alone also install on Python 3.9 to 3.11:
+#     py -3.14 -m pip install "zstandard>=0.23" "zbic>=1.0.1"
 zstandard>=0.23
 zbic>=1.0.1
+# Dark Link's look and Navi's colour (made from the game's own files). Tested with numpy 2.5.3 on Python 3.14.
+# astc-encoder-py is imported as astc_encoder.
+numpy>=2.0
+Pillow==13.0.0
+texture2ddecoder==1.0.6
+astc-encoder-py==0.1.12

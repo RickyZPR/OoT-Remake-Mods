@@ -4,19 +4,19 @@
  "nominal_base": 83361792,
  "text": [
   0,
-  6572
+  9804
  ],
  "rodata": [
-  8192,
-  532
+  12288,
+  686
  ],
  "data": [
-  12288,
-  1504
+  16384,
+  1608
  ],
- "bss": 248352,
- "settings": 12288,
- "table": 12480,
+ "bss": 244152,
+ "settings": 16384,
+ "table": 16576,
  "dynstr": [
   112,
   1
@@ -36,13 +36,21 @@
   "autojump",
   "hero",
   "hero_drop",
-  "hero_interval"
+  "hero_interval",
+  "aim",
+  "look",
+  "glow",
+  "rage",
+  "remap"
  ],
  "needs": {
-  "crouch": "shield"
+  "aim": "shield",
+  "glow": "look",
+  "rage": "hero"
  },
  "starts": [
-  "setter"
+  "setter",
+  "number"
  ],
  "hooks": {
   "frame": {
@@ -56,35 +64,35 @@
    "site": 54957304,
    "orig": "941f64be",
    "op": "bl",
-   "entry": 1580,
+   "entry": 1660,
    "feature": "core"
   },
   "pad_left": {
    "site": 54957348,
    "orig": "941f64bb",
    "op": "bl",
-   "entry": 1724,
+   "entry": 1804,
    "feature": "core"
   },
   "pad_right": {
    "site": 54957392,
    "orig": "941f64b4",
    "op": "bl",
-   "entry": 1796,
+   "entry": 1876,
    "feature": "core"
   },
   "pad_full": {
    "site": 54957676,
    "orig": "941f6465",
    "op": "bl",
-   "entry": 1652,
+   "entry": 1732,
    "feature": "core"
   },
   "pad_hand": {
    "site": 54957720,
    "orig": "941f6466",
    "op": "bl",
-   "entry": 1868,
+   "entry": 1948,
    "feature": "core"
   },
   "guard_flags": {
@@ -112,77 +120,77 @@
    "site": 42550080,
    "orig": "d503237f",
    "op": "b",
-   "entry": 264,
+   "entry": 344,
    "feature": "ocarina"
   },
   "ocarina_leave": {
    "site": 42551280,
    "orig": "d503237f",
    "op": "b",
-   "entry": 288,
+   "entry": 368,
    "feature": "ocarina"
   },
-  "crouch": {
-   "site": 4856892,
-   "orig": "94000051",
-   "op": "bl",
-   "entry": 1940,
-   "feature": "crouch"
+  "number": {
+   "site": 58432704,
+   "orig": "37f801a1",
+   "op": "b",
+   "entry": 264,
+   "feature": "aim"
   },
   "swap_ctrl": {
    "site": 54301296,
    "orig": "d503237f",
    "op": "b",
-   "entry": 308,
+   "entry": 388,
    "feature": "swap"
   },
   "swap_list": {
    "site": 15330864,
    "orig": "d503237f",
    "op": "b",
-   "entry": 348,
+   "entry": 428,
    "feature": "swap"
   },
   "sprint": {
    "site": 9651316,
    "orig": "d63f0100",
    "op": "b",
-   "entry": 372,
+   "entry": 452,
    "feature": "sprint"
   },
   "autojump": {
    "site": 8353116,
    "orig": "f94052c8",
    "op": "b",
-   "entry": 572,
+   "entry": 652,
    "feature": "autojump"
   },
   "life_a": {
    "site": 4840692,
    "orig": "2a0a03eb",
    "op": "b",
-   "entry": 884,
+   "entry": 964,
    "feature": "hero"
   },
   "life_b": {
    "site": 4841164,
    "orig": "2a0a03eb",
    "op": "b",
-   "entry": 1100,
+   "entry": 1180,
    "feature": "hero"
   },
   "drop": {
    "site": 49235424,
    "orig": "d503237f",
    "op": "b",
-   "entry": 1316,
+   "entry": 1396,
    "feature": "hero_drop"
   },
   "interval": {
    "site": 15922508,
    "orig": "f9400ff3",
    "op": "b",
-   "entry": 1540,
+   "entry": 1620,
    "feature": "hero_interval"
   }
  },
@@ -250,9 +258,18 @@
    "after",
    "ocarina_leave"
   ],
-  "crouch_asked": [
+  "number_resume": [
+   "after",
+   "number"
+  ],
+  "number_early": [
    "target",
-   "crouch"
+   "number"
+  ],
+  "in_action": [
+   "at",
+   9908320,
+   "aim"
   ],
   "swap_ctrl_resume": [
    "after",
@@ -339,6 +356,26 @@
   "interval_resume": [
    "after",
    "interval"
+  ],
+  "link_set_prop": [
+   "at",
+   10407184,
+   "look"
+  ],
+  "handle_valid": [
+   "at",
+   8339104,
+   "glow"
+  ],
+  "handle_resolve": [
+   "at",
+   3644576,
+   "glow"
+  ],
+  "handle_release": [
+   "at",
+   50784,
+   "glow"
   ]
  },
  "data_names": [
@@ -364,13 +401,13 @@
  },
  "fixups": [
   [
-   2028,
+   2084,
    "resolve_player",
    0,
    "bl"
   ],
   [
-   3412,
+   3560,
    "pouch_count",
    0,
    "bl"
@@ -406,169 +443,229 @@
    "b"
   ],
   [
-   284,
+   336,
+   "number_resume",
+   0,
+   "b"
+  ],
+  [
+   340,
+   "number_early",
+   0,
+   "b"
+  ],
+  [
+   364,
    "ocarina_enter_resume",
    0,
    "b"
   ],
   [
-   304,
+   384,
    "ocarina_leave_resume",
    0,
    "b"
   ],
   [
-   344,
+   424,
    "swap_ctrl_resume",
    0,
    "b"
   ],
   [
-   368,
+   448,
    "swap_list_resume",
    0,
    "b"
   ],
   [
-   568,
+   648,
    "sprint_resume",
    0,
    "b"
   ],
   [
-   780,
+   860,
    "autojump_resume",
    0,
    "b"
   ],
   [
-   880,
+   960,
    "autojump_take",
    0,
    "b"
   ],
   [
-   1096,
+   1176,
    "life_a_resume",
    0,
    "b"
   ],
   [
-   1312,
+   1392,
    "life_b_resume",
    0,
    "b"
   ],
   [
-   1452,
+   1532,
    "drop_decide",
    0,
    "bl"
   ],
   [
-   1536,
+   1616,
    "drop_resume",
    0,
    "b"
   ],
   [
-   1576,
+   1656,
    "interval_resume",
    0,
    "b"
   ],
   [
-   1604,
+   1684,
    "pad_get_dual",
    0,
    "bl"
   ],
   [
-   1676,
+   1756,
    "pad_get_full",
    0,
    "bl"
   ],
   [
-   1748,
+   1828,
    "pad_get_left",
    0,
    "bl"
   ],
   [
-   1820,
+   1900,
    "pad_get_right",
    0,
    "bl"
   ],
   [
-   1892,
+   1972,
    "pad_get_hand",
    0,
    "bl"
   ],
   [
-   1948,
-   "crouch_asked",
+   4476,
+   "handle_valid",
    0,
    "bl"
   ],
   [
-   3756,
+   4492,
+   "handle_resolve",
+   0,
+   "bl"
+  ],
+  [
+   4776,
+   "handle_release",
+   0,
+   "bl"
+  ],
+  [
+   5140,
+   "link_set_prop",
+   0,
+   "bl"
+  ],
+  [
+   5476,
    "may_jump",
    0,
    "bl"
   ],
   [
-   5700,
+   7976,
    "get_guard_component",
    0,
    "bl"
   ],
   [
-   5824,
+   8100,
    "draw_equipment",
    0,
    "bl"
   ],
   [
-   6124,
+   8212,
+   "in_action",
+   0,
+   "bl"
+  ],
+  [
+   8232,
+   "in_action",
+   0,
+   "bl"
+  ],
+  [
+   8252,
+   "in_action",
+   0,
+   "bl"
+  ],
+  [
+   8272,
+   "in_action",
+   0,
+   "bl"
+  ],
+  [
+   8876,
+   "in_action",
+   0,
+   "bl"
+  ],
+  [
+   9356,
    "read_mode",
    0,
    "bl"
   ],
   [
-   6168,
+   9400,
    "event_busy",
    0,
    "bl"
   ],
   [
-   6188,
+   9420,
    "items_lock",
    0,
    "bl"
   ],
   [
-   6428,
+   9660,
    "items_unlock",
    0,
    "bl"
   ],
   [
-   6464,
+   9696,
    "set_index",
    0,
    "bl"
   ],
   [
-   6476,
+   9708,
    "equip_index",
    0,
    "bl"
   ],
   [
-   6488,
+   9720,
    "commit_item",
    0,
    "bl"
@@ -663,12 +760,12 @@
     "masks": "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffc000000fffffffffffffffffc000000fc000000ffffffffffffffff"
    }
   ],
-  "hook:crouch": [
+  "hook:number": [
    {
     "kind": "at",
-    "k": 10,
-    "words": "54000001f9402108b4000008b9402d0851001d087100151f540000035280008152800062aa1303e094000000370000002a1f03e0a9424ff4a9417bfd9100c3ffd65f0ffff940550aaa0003f3b400000af9400d48b4000008",
-    "masks": "ff00001fffffffffff00001fffffffffffffffffffffffffff00001ffffffffffffffffffffffffffc000000fff8001fffffffffffffffffffffffffffffffffffffffffffffffffffffffffff00001fffffffffff00001f"
+    "k": 0,
+    "words": "37f80001f9401408b84045096b09003f1a9f3029bc295900f9402c08b84045096b09003f1a9f30293869490a1100054a3829490ad65f03c0",
+    "masks": "fff8001fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
    }
   ],
   "hook:swap_ctrl": [
@@ -793,6 +890,26 @@
     "k": 8,
     "words": "b4000008f9410100f100001f7a401aa454000000710006bf540000015280002194000000f9413a88b4000008f9410100f100001f7a401aa454000000710006bf",
     "masks": "ff00001fffffffffffffffffffffffffff00001fffffffffff00001ffffffffffc000000ffffffffff00001fffffffffffffffffffffffffff00001fffffffff"
+   }
+  ],
+  "code:in_action": [
+   {
+    "kind": "at",
+    "k": 0,
+    "words": "f9400c08f9413908b4000008f940c508910701087100145f8b224d099a883128f9400108b4000008b9402909b9404d087104693f1a890108",
+    "masks": "ffffffffffffffffff00001fffffffffffffffffffffffffffffffffffffffffffffffffff00001fffffffffffffffffffffffffffffffff"
+   },
+   {
+    "kind": "bl",
+    "k": 8,
+    "words": "2a1f03e2f946e02194000000aa1303e09400000052800501aa1303e0aa1f03e29400000037000000f9401268925ff908f9001268f9400bf3a8c27bfdd65f0fff",
+    "masks": "fffffffffffffffffc000000fffffffffc000000fffffffffffffffffffffffffc000000fff8001fffffffffffffffffffffffffffffffffffffffffffffffff"
+   },
+   {
+    "kind": "bl",
+    "k": 8,
+    "words": "3600000052838b9552800a81aa1403e0aa1f03e238756a88321f010838356a889400000037000000aa1303e094000000b95852887100511f540000002f00e400",
+    "masks": "fff8001ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffc000000fff8001ffffffffffc000000ffffffffffffffffff00001fffffffff"
    }
   ],
   "code:set_index": [
@@ -1038,18 +1155,18 @@
    {
     "kind": "adrp",
     "k": 7,
-    "words": "5400000852800028b2720fe99ac12108f2e00089ea09011f540000009000000891000108f9400100940000003100041f54000000f9413a6852800081f9410100",
-    "masks": "ff00001fffffffffffffffffffffffffffffffffffffffffff00001f9f00001fff8003ffffc003fffc000000ffffffffff00001fffffffffffffffffffffffff",
+    "words": "940000005280002814000000f940028094000000b85fc3a8350000089000000891000108f9400114b4000014f9403a6852800021aa1403e0927ef508b9400108",
+    "masks": "fc000000fffffffffc000000fffffffffc000000ffffffffff00001f9f00001fff8003ffffc003ffff00001fffffffffffffffffffffffffffffffffffffffff",
     "j": 8
    },
    {
     "kind": "adrp",
-    "k": 7,
-    "words": "940000005280002814000000f940028094000000b85fc3a8350000089000000891000108f9400114b4000014f9403a6852800021aa1403e0927ef508b9400108",
-    "masks": "fc000000fffffffffc000000fffffffffc000000ffffffffff00001f9f00001fff8003ffffc003ffff00001fffffffffffffffffffffffffffffffffffffffff",
-    "j": 8
+    "k": 9,
+    "words": "f94001009400000036000000b9401ba87100051f5400000b6b13011f5400000b1400000090000008aa1603e1f94001009400000037000000140000007100b33f54000000f9400be8b9801be98b090108",
+    "masks": "fffffffffc000000fff8001fffffffffffffffffff00001fffffffffff00001ffc0000009f00001fffffffffffc003fffc000000fff8001ffc000000ffffffffff00001fffffffffffffffffffffffff",
+    "j": 11
    }
   ]
  },
- "module_sha256": "e917dd3e60315f89d9cc267868f10ee0feb6c46deea9457cb7a3abd69eb63456"
+ "module_sha256": "6edd952f1397db6c722ede7f1402fdcc2b12dab7b63421a3e1f9da6b8a2e0fa5"
 }

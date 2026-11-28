@@ -9,7 +9,8 @@ struct table g_tab __attribute__((section(".data.table"))) = {
     .magic = "OOTMTAB1", .main_delta = NOMINAL_DELTA, .data = { NOMINAL_DATA },
 };
 
-struct state g_st __attribute__((section(".data.state"))) = { .sprint_now = 1.0f, .pad_style = 0xff };
+struct state g_st __attribute__((section(".data.state"))) = { .sprint_now = 1.0f, .pad_style = 0xff, .aura_at = -1,
+                                                               .shine = -2 };
 
 #define AT(field, place) _Static_assert(__builtin_offsetof(struct state, field) == place, #field)
 AT(player, ST_PLAYER);
@@ -20,6 +21,11 @@ AT(allowed, ST_ALLOWED);
 AT(ocarina, ST_OCARINA);
 AT(inside, ST_INSIDE);
 AT(hero, ST_HERO);
+AT(aiming, ST_AIMING);
+AT(aim_lr_h, ST_AIM_LR_H);
+AT(aim_ud_h, ST_AIM_UD_H);
+AT(aim_lr, ST_AIM_LR);
+AT(aim_ud, ST_AIM_UD);
 _Static_assert(sizeof(struct settings) == 192, "the settings block keeps its layout");
 _Static_assert(__builtin_offsetof(struct settings, opt) == 16, "opt");
 _Static_assert(__builtin_offsetof(struct settings, avail) == 112, "avail");
@@ -61,4 +67,5 @@ void mods_frame(void **scheduler)
     g_set.stat[S_frames]++;
     shield_frame(s, hero);
     swap_frame(s);
+    look_frame(s, hero);
 }

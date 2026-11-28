@@ -1,32 +1,37 @@
-"""Ask the Hookshot recompiler's own translator about every instruction of the module.
+"""Ask the recompiler's own translator (Hookshot's, Longshot's, ReLink's) about every instruction of the module.
 
 The recompiler turns the module into C together with the game. An instruction it cannot translate becomes a
 stop of the game when it is reached, and one it takes for the end of a block ends the build. This finds both
 in a second, before a build of ten minutes.
 
     python tools/lift_check.py [the builder's tools/third_party/a64-kit/lift folder]
+
+Without a folder: the first builder that ootmods/ports.py finds on this PC (the newest port's first:
+ReLink's, then Longshot's, then Hookshot's).
 """
-import glob
 import json
 import os
 import struct
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+from ootmods import ports  # noqa: E402
 
 
 def lift_folder():
     if len(sys.argv) > 1:
         return sys.argv[1]
-    found = sorted(glob.glob(os.path.join(os.environ.get('LOCALAPPDATA', ''), 'HookshotBuilder', 'versions', '*',
-                                          'HookshotBuilder', 'tools', 'third_party', 'a64-kit', 'lift')))
-    if not found:
-        sys.exit('no Hookshot builder found: give the path of its a64-kit/lift folder')
-    return found[-1]
+    for tools in ports.tools():
+        folder = os.path.join(tools, 'third_party', 'a64-kit', 'lift')
+        if os.path.isdir(folder):
+            return folder
+    sys.exit('no Hookshot, Longshot or ReLink builder found: give the path of its a64-kit/lift folder')
 
 
 def main():
     folder = lift_folder()
+    print('translator: %s' % folder)
     sys.path.insert(0, folder)
     import a64_lift
     import a64emit

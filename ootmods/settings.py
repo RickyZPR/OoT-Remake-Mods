@@ -28,6 +28,8 @@ def fits(i, v):
         return v in (0, 1)
     if o['kind'] == 'button':
         return 0 <= v < len(o['buttons'])
+    if o['kind'] == 'choice':
+        return 0 <= v < len(o['labels'])
     return o['least'] <= v <= o['most']
 
 

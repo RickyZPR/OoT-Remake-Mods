@@ -1,9 +1,10 @@
-"""The game while it runs: find the mod's settings block in the memory of a running emulator or Hookshot game
-and change the switches there, so that a change in the Mods window shows in the game at once. Windows only:
-elsewhere nothing is found, and a change takes effect when the game is started the next time.
+"""The game while it runs: find the mod's settings block in the memory of a running emulator or of a PC port's
+game (Hookshot, Longshot) and change the switches there, so that a change in the Mods window shows in the game
+at once. Windows only: elsewhere nothing is found, and a change takes effect when the game is started the next
+time.
 
 The block starts the module's data, so it starts a stretch of writable memory: finding it takes one small read
-per stretch, and reads nothing else of the program. A Hookshot game keeps the game's memory at a fixed place, so
+per stretch, and reads nothing else of the program. A port's game keeps the game's memory at a fixed place, so
 there it is one read."""
 import ctypes
 import itertools
@@ -12,18 +13,18 @@ import struct
 import sys
 import time
 
-from . import install, settings
+from . import install, ports, settings
 
 MAGIC = settings.MAGIC
 PAGE = 0x1000
-HOOKSHOT_GUEST = 0x100000000000         # Hookshot maps the game's memory here ...
+HOOKSHOT_GUEST = 0x100000000000         # Hookshot maps the game's memory here, and so do Longshot and ReLink ...
 HOOKSHOT_IMAGE = 0x80000000             # ... and image.bin is the game's memory from this address of the game on
 SEARCH_EVERY = 5.0                      # seconds between two searches of a program that has no block (yet)
 
 # Programs that run the game, by the name of their exe. An emulator this list does not know is still recognised
 # by the files beside its exe (SIBLINGS); the settings file can name more ("programs").
-PROGRAMS = ['hookshot', 'fritchii', 'lichii', 'eglantine', 'eden', 'eden-cli', 'citron', 'yuzu', 'suyu',
-            'sudachi', 'torzu', 'sumi']
+PROGRAMS = ['hookshot', 'longshot', 'relink-game', 'fritchii', 'lichii', 'eglantine', 'eden', 'eden-cli', 'citron',
+            'yuzu', 'suyu', 'sudachi', 'torzu', 'sumi']
 SIBLINGS = ['eden-cli.exe', 'yuzu-cmd.exe', 'suyu-cmd.exe', 'citron-cmd.exe', 'sudachi-cmd.exe']
 LABELS = {'lichii': 'Fritchii', 'eden-cli': 'Eden'}     # an emulator whose exe has another name than it has itself
 
@@ -101,21 +102,26 @@ def stem(name):
 
 
 def hookshot_folder(path):
-    """The game folder a hookshot.exe belongs to: the exe sits in it, or in its bin."""
+    """The game folder that the exe of a port's game belongs to: the exe sits in it, or in its bin."""
     folder = os.path.dirname(path)
     return os.path.dirname(folder) if os.path.basename(folder).lower() == 'bin' else folder
 
 
 def hookshot_running(folder):
-    """The pids of the Hookshot game of one game folder that is running now."""
+    """The pids of the game of one game folder of a port (Hookshot, Longshot, ReLink) that is running now."""
     want = os.path.normcase(os.path.abspath(folder))
     out = []
     for pid, name in processes():
-        if stem(name) == 'hookshot':
+        if stem(name) in ports.EXES:
             path = exe_path(pid)
             if path and os.path.normcase(os.path.abspath(hookshot_folder(path))) == want:
                 out.append(pid)
     return out
+
+
+def port_running(port):
+    """The pids of every running game of one port (ports.LONGSHOT, ...), whatever its folder."""
+    return [pid for pid, name in processes() if ports.EXES.get(stem(name)) is port]
 
 
 class Process:
@@ -229,8 +235,9 @@ class Running:
 
     def __init__(self, pid, name, path):
         self.pid, self.name, self.path = pid, name, path
-        self.kind = 'hookshot' if stem(name) == 'hookshot' else 'emulator'
-        self.folder = hookshot_folder(path) if path and self.kind == 'hookshot' else None
+        self.port = ports.EXES.get(stem(name))          # a PC port's game: Hookshot's, Longshot's or ReLink's
+        self.kind = 'hookshot' if self.port else 'emulator'
+        self.folder = hookshot_folder(path) if path and self.port else None
         self.addrs = []             # where the settings block is in it
         self.count = 0              # the switches its module knows
         self.opt = []               # the switches as the game has them now
@@ -239,14 +246,22 @@ class Running:
         self.moved = 0.0            # when the game last showed that it reads the controller
         self.searched = None
         self.error = ''
+        # A port's game: the switches its image.bin holds as it is first seen, which is what the game started
+        # with (opt[:count]; None when there is no block). The Mods window tells a change made in the game (the
+        # OoT Mods tab in Longshot's menu, also its push at start) from that.
+        self.started = None
+        if self.folder:
+            got = settings.read_file(os.path.join(self.folder, 'image.bin'))
+            if got and got[1]['count']:
+                self.started = got[1]['opt'][:got[1]['count']]
 
     def found(self):
         return bool(self.addrs)
 
     def label(self):
         """The program as a player knows it."""
-        if self.kind == 'hookshot':
-            return 'Hookshot: %s' % os.path.basename(self.folder) if self.folder else 'Hookshot'
+        if self.port:
+            return ports.title(self.port, self.folder)
         return LABELS.get(stem(self.name)) or stem(self.name).capitalize()
 
     def active(self, now=None):
@@ -333,7 +348,7 @@ class Live:
         r.beats = beats
 
     def find(self, proc, r, deep):
-        if r.folder:                                    # a Hookshot game: the block's place follows from its files
+        if r.folder:                                    # a port's game: the block's place follows from its files
             where = install.image_module(r.folder)
             if where:
                 addr = HOOKSHOT_GUEST + HOOKSHOT_IMAGE + where[1]

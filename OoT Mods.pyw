@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """OoT Remake Mods: the Mods window.
 
-It lists the copies of the game on this PC (emulators and Hookshot game folders), puts the mod into them, and
-sets its switches: in every copy, and at once in a game that is running. Long jobs (an install, a build) run as
-the command line does them (install.py); the window shows how they go."""
+It lists the copies of the game on this PC (emulators, and the game folders of Hookshot, Longshot and ReLink), puts the
+mod into them, and sets its switches: in every copy, and at once in a game that is running. Long jobs (an
+install, a build) run as the command line does them (install.py); the window shows how they go."""
 import os
 import queue
 import subprocess
@@ -38,7 +38,7 @@ except ImportError:
     stop('This Python has no tkinter, which the window is made with. Install Python from python.org (its '
          'installer brings tkinter), or use the command line: python install.py')
 
-from ootmods import __version__, cli, install, live, options, settings, targets    # noqa: E402
+from ootmods import __version__, cli, install, live, options, ports, settings, targets    # noqa: E402
 
 POLL = 2.0              # seconds between two looks at the running games
 DELAY = 350             # ms from a change of a switch to saving it
@@ -48,6 +48,9 @@ LOG_LINES = 600
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 DUMPS = [('Game dump', '*.nup'), ('All files', '*.*')]
 FILES = [('off', None, 'Off'), ('n64', False, 'As on the N64'), ('trees', True, 'As on the N64, and trees too')]
+NAVI = [('auto', 'As the look has it (red with Dark Link)'), ('game', 'The game\'s colour'), ('red', 'Red'),
+        ('blue', 'Blue'), ('purple', 'Purple'), ('yellow', 'Yellow'), ('green', 'Green'),
+        ('black', 'Black (white glow)')]
 DOING = {'Install': 'Installing the mod in %s', 'Update': 'Updating the mod in %s',
          'Repair': 'Repairing the mod in %s', 'Build': 'Building %s'}
 QUARTER = 'That takes about a quarter of an hour, and the game must stay closed meanwhile.'
@@ -75,13 +78,21 @@ class App:
         self.todo = queue.Queue()       # for the thread that watches the running games
         self.news = queue.Queue()       # from the threads, for the window
         self.pending = None             # a change of the switches that is not saved yet (an after() id)
+        self.giving = 0                 # gives sent to the watcher whose report has not come back yet
         self.loading = False
         self.running = None             # the games that run now, as the copies were last checked against
         self.looked = 0.0               # when the copies were last looked at
         self.griped = ''
+        self.live_seen = {}             # pid of a running Longshot game -> its switches as last seen
+        self.live_pushed = {}           # pid -> the switches this window last wrote into that game
+        self.port_pids = set()          # the running games of a port, as last seen
+        self.tabs = {}                  # normcase(Longshot folder) -> targets.tab_status() of the in-game tab
+        self.tab_busy = False           # a thread runs retab.py (a check, or an add)
+        self.tab_again = False          # look at the tabs again when that thread is done
+        self.tab_work = None            # (normcase(folder), its last line) while the tab is being added there
         root.title('%s %s' % (APP, __version__))
         root.report_callback_exception = self.trouble
-        self.rows = self.others_key = self.files_key = None     # what the lists show now
+        self.rows = self.others_key = self.files_key = self.look_key = None     # what the lists show now
         self.build()
         self.reload(first=True)
         root.update_idletasks()
@@ -95,6 +106,7 @@ class App:
         # The switches the window shows, into every copy that has the mod: a copy may have missed the last
         # change (its file was in use, or the window closed before the change was written). Copies that have
         # them already are left alone.
+        self.giving += 1
         self.todo.put(('give', list(self.values), list(self.copies), True))
         self.watcher = threading.Thread(target=self.watch, args=(list(self.config.programs),), daemon=True)
         self.watcher.start()
@@ -139,35 +151,69 @@ class App:
 
     def build_switches(self, box):
         px = self.px
-        box.columnconfigure(1, weight=1)
-        self.vars, self.inputs, self.greyed, self.parents, self.shown = [], [], [], [], {}
+        n = len(options.OPTIONS)
+        self.vars, self.inputs, self.greyed, self.shown = [None] * n, [None] * n, [None] * n, {}
         first = {}                      # part of the mod -> its main switch
-        row = 0
         for i, o in enumerate(options.OPTIONS):
-            parent = first.get(o['feature'])
             first.setdefault(o['feature'], i)
-            self.parents.append(parent)
+        self.parents = [None if first[o['feature']] == i else first[o['feature']]
+                        for i, o in enumerate(options.OPTIONS)]
+        # A switch that belongs to another is shown right under it, wherever it is in the list (a new one is
+        # always added at the list's end).
+        order = [j for i in range(n) if self.parents[i] is None
+                 for j in [i] + [k for k in range(n) if self.parents[k] == i]]
+        # Pages: the mods, Dark Link's look (page="darklink") and the button layout (page="buttons").
+        box.columnconfigure(0, weight=1)
+        pages = ttk.Notebook(box)
+        pages.grid(row=0, column=0, sticky='nsew')
+        page_of, rows = {}, {}
+        for name, title in (('mods', 'Mods'), ('darklink', 'Dark Link'), ('buttons', 'Buttons')):
+            frame = ttk.Frame(pages, padding=px(8))
+            frame.columnconfigure(1, weight=1)
+            pages.add(frame, text=title)
+            page_of[name], rows[name] = frame, 0
+        cells, compact = None, 0        # the button layout's rows: two to a line, without their help
+        for i in order:
+            o = options.OPTIONS[i]
+            name = o.get('page', 'mods')
+            page, row = page_of[name], rows[name]
+            parent = self.parents[i]
             indent = px(20) if parent is not None else 0
-            gap = px(3) if parent is not None else (px(8) if i else 0)
+            gap = px(3) if parent is not None else (px(8) if row else 0)
             change = lambda *_, i=i: self.changed(i)        # noqa: E731
+            if o.get('compact'):
+                if cells is None:
+                    cells = ttk.Frame(page)
+                    cells.grid(row=row, column=0, columnspan=2, sticky='w', padx=(indent, 0), pady=(px(6), 0))
+                    rows[name] = row + 1
+                line, col = compact // 2, 2 * (compact % 2)
+                label = ttk.Label(cells, text=o['text'])
+                label.grid(row=line, column=col, sticky='w', padx=(px(18) if col else 0, px(8)), pady=(px(3), 0))
+                var = tk.StringVar()
+                w = ttk.Combobox(cells, textvariable=var, state='readonly', width=12, values=options.labels(o))
+                w.bind('<<ComboboxSelected>>', change)
+                w.grid(row=line, column=col + 1, sticky='w', pady=(px(3), 0))
+                self.vars[i], self.inputs[i], self.greyed[i] = var, w, [label, w]
+                compact += 1
+                continue
+            cells, compact = None, 0
             if o['kind'] == 'switch':
                 var = tk.IntVar()
-                w = ttk.Checkbutton(box, text=o['text'], variable=var, command=change)
+                w = ttk.Checkbutton(page, text=o['text'], variable=var, command=change)
                 w.grid(row=row, column=0, columnspan=2, sticky='w', padx=(indent, 0), pady=(gap, 0))
                 greyed = [w]
             else:
-                label = ttk.Label(box, text=o['text'])
+                label = ttk.Label(page, text=o['text'])
                 label.grid(row=row, column=0, sticky='w', padx=(indent, px(10)), pady=(gap, 0))
-                if o['kind'] == 'button':
+                if o['kind'] in ('button', 'choice'):
                     var = tk.StringVar()
-                    w = ttk.Combobox(box, textvariable=var, state='readonly', width=24,
-                                     values=[options.button_text(b) for b in o['buttons']])
+                    w = ttk.Combobox(page, textvariable=var, state='readonly', width=24, values=options.labels(o))
                     w.bind('<<ComboboxSelected>>', change)
                     w.grid(row=row, column=1, sticky='w', pady=(gap, 0))
                     greyed = [label, w]
                 else:
                     var = tk.DoubleVar()
-                    frame = ttk.Frame(box)
+                    frame = ttk.Frame(page)
                     frame.grid(row=row, column=1, sticky='w', pady=(gap, 0))
                     w = ttk.Scale(frame, from_=o['least'], to=o['most'], variable=var, length=px(130),
                                   command=change)
@@ -175,21 +221,21 @@ class App:
                     self.shown[i] = ttk.Label(frame, width=7)
                     self.shown[i].pack(side='left', padx=(px(8), 0))
                     greyed = [label, w, self.shown[i]]
-            self.vars.append(var)
-            self.inputs.append(w)
-            self.greyed.append(greyed)
-            text = ttk.Label(box, text=o['help'], style='Help.TLabel', font=self.small, wraplength=px(370),
+            self.vars[i] = var
+            self.inputs[i] = w
+            self.greyed[i] = greyed
+            text = ttk.Label(page, text=o['help'], style='Help.TLabel', font=self.small, wraplength=px(370),
                              justify='left')
             text.grid(row=row + 1, column=0, columnspan=2, sticky='w',
                       padx=(indent + (px(20) if o['kind'] == 'switch' else 0), 0))
-            row += 2
+            rows[name] = row + 2
         self.clash = ttk.Label(box, style='Warn.TLabel', font=self.small, wraplength=px(390), justify='left')
-        self.clash.grid(row=row, column=0, columnspan=2, sticky='w', pady=(px(8), 0))
+        self.clash.grid(row=1, column=0, sticky='w', pady=(px(8), 0))
         self.note = ttk.Label(box, font=self.small, wraplength=px(390), justify='left')
-        self.note.grid(row=row + 1, column=0, columnspan=2, sticky='w')
-        box.rowconfigure(row + 2, weight=1)
+        self.note.grid(row=2, column=0, sticky='w')
+        box.rowconfigure(3, weight=1)
         self.b_start = ttk.Button(box, text='Starting values', command=self.starting)
-        self.b_start.grid(row=row + 3, column=0, columnspan=2, sticky='w', pady=(px(6), 0))
+        self.b_start.grid(row=4, column=0, sticky='w', pady=(px(6), 0))
 
     def build_copies(self, box):
         px = self.px
@@ -219,11 +265,12 @@ class App:
             b.pack(side='left', padx=(0, px(6)))
         for b in (self.b_refresh, self.b_forget, self.b_add):
             b.pack(side='right', padx=(px(6), 0))
-        hold = ttk.Frame(games, height=px(72))          # (a fixed height: the window does not jump)
+        hold = ttk.Frame(games, height=px(118))         # (a fixed height: the window does not jump)
         hold.pack(fill='x', pady=(px(8), 0))
         hold.pack_propagate(False)
         self.detail = ttk.Label(hold, wraplength=px(560), justify='left', anchor='nw')
         self.detail.pack(fill='both', expand=True)
+        self.b_tab = ttk.Button(hold, text='Add the in-game tab again', command=self.add_tab)    # (when needed)
 
         self.others = ttk.LabelFrame(box, text='Other mods', padding=px(10))
         self.others.pack(fill='x', pady=(px(10), 0))
@@ -247,6 +294,31 @@ class App:
         self.files_note = ttk.Label(targets_box, style='Help.TLabel', font=self.small, wraplength=px(560),
                                     justify='left')
         self.files_note.pack(anchor='w', pady=(px(4), 0))
+
+        look_box = self.look_box = ttk.LabelFrame(box, text='Dark Link look', padding=px(10))
+        look_box.pack(fill='x', pady=(px(10), 0))
+        row = ttk.Frame(look_box)
+        row.pack(fill='x')
+        self.look_var = tk.IntVar(value=0)
+        self.look_now = None
+        self.c_look = ttk.Checkbutton(row, text='Dark Link\'s look (his model, gear, voice and red eyes)',
+                                      variable=self.look_var, command=self.look_choice)
+        self.c_look.pack(side='left')
+        self.b_look_off = ttk.Button(row, text='Remove', command=self.remove_look)
+        self.b_look_off.pack(side='right')
+        self.b_look = ttk.Button(row, text='Apply', command=self.apply_look)
+        self.b_look.pack(side='right', padx=(0, px(6)))
+        row = ttk.Frame(look_box)
+        row.pack(fill='x', pady=(px(6), 0))
+        ttk.Label(row, text='Navi:').pack(side='left')
+        self.navi_var = tk.StringVar(value=NAVI[0][1])
+        self.navi_box = ttk.Combobox(row, textvariable=self.navi_var, state='readonly', width=36,
+                                     values=[text for _, text in NAVI])
+        self.navi_box.pack(side='left', padx=(px(6), 0))
+        self.navi_box.bind('<<ComboboxSelected>>', lambda e: self.look_choice())
+        self.look_note = ttk.Label(look_box, style='Help.TLabel', font=self.small, wraplength=px(560),
+                                   justify='left')
+        self.look_note.pack(anchor='w', pady=(px(4), 0))
 
     def build_bottom(self, box):
         px = self.px
@@ -320,9 +392,14 @@ class App:
             pick = self.selected()[0].path
         self.copies = targets.discover(self.config)
         self.stats = [self.status(c) for c in self.copies]
+        # A Longshot game's settings file that got switches in the game (its OoT Mods tab) since this window
+        # last wrote it: they are taken, and given to every copy.
+        took = self.take_inis()
         if first:
-            self.values = targets.start_values(self.config, self.copies)
+            self.values = targets.start_values(self.config, self.copies, take=False)
             self.show_values()
+        elif took:
+            self.give(quiet=True)
         rows = [(os.path.normcase(c.path), c.title(), st['text'],
                  'ok' if st['state'] == 'ok' else 'todo' if st['action'] and st['state'] != 'absent' else '')
                 for c, st in zip(self.copies, self.stats)]
@@ -349,6 +426,26 @@ class App:
         self.have = have
         self.show_copy()
         self.sync()
+        self.check_tabs()
+
+    def take_inis(self):
+        """Take the switches a Longshot game's settings file got in the game since this window last wrote it or
+        took it (targets.take_ini). Not while a change made here waits to be given, or a give has not reported
+        back yet: the file this window just wrote is not recorded then, and would look changed in the game. True
+        when the window's switches changed."""
+        if self.pending or self.giving:
+            return False
+        try:
+            took = targets.take_ini(self.config, self.copies)
+        except OSError as e:
+            self.say('The switches could not be taken from a game\'s settings file: %s' % e)
+            return False
+        if not took or took[0] == self.values:
+            return False
+        self.say('The switches were changed in the game (%s): taken from there, and given to every copy.' % took[1])
+        self.values = took[0]
+        self.show_values()
+        return True
 
     def show_copy(self):
         """The buttons and the lists for the copy that is picked."""
@@ -360,14 +457,23 @@ class App:
 
         self.b_add.config(state=state(True))
         self.b_refresh.config(state=state(True))
+        tab = copy is not None and copy.kind == 'hookshot' and copy.longshot() and targets.tab_tools()
+        key = os.path.normcase(copy.path) if copy is not None else None
+        if tab and (self.tab_work or (self.tabs.get(key) or {}).get('state') in targets.TAB_MISSING):
+            self.b_tab.config(state=state(not self.tab_work), text=targets.tab_button(self.tabs.get(key)))
+            self.b_tab.pack(side='bottom', anchor='w', before=self.detail)
+        else:
+            self.b_tab.pack_forget()
         if copy is None:
             for b in (self.b_act, self.b_fit, self.b_remove, self.b_forget, self.b_files):
                 b.config(state='disabled')
             self.b_act.config(text='Install')
-            self.detail.config(text='No copy of the game was found. "Add a copy..." takes a Hookshot game folder, '
-                                    'or the data folder of an emulator (the emulator opens it from its File menu).')
+            self.detail.config(text='No copy of the game was found. "Add a copy..." takes a Hookshot, Longshot or '
+                                    'ReLink game folder, or the data folder of an emulator (the emulator opens it '
+                                    'from its File menu).')
             self.show_others(None)
             self.show_files(None)
+            self.show_look(None)
             return
         self.b_act.config(text=st['action'] or 'Install', state=state(st['action']))
         self.b_fit.config(state=state(copy.kind == 'emulator'))
@@ -381,11 +487,18 @@ class App:
         elif copy.kind == 'emulator' and st['state'] == 'refit':
             lines.append('Repair fits it to the version of the game that %s runs now.' % copy.title())
         elif copy.kind == 'hookshot' and st['action']:
-            lines.append('%s builds the game again with Hookshot Builder (about a quarter of an hour).'
-                         % st['action'])
+            lines.append('%s builds the game again with %s (about a quarter of an hour).'
+                         % (st['action'], copy.port.builder))
+        lines += targets.port_notes(copy)
+        if tab:
+            if self.tab_work and self.tab_work[0] == key:
+                lines.append('In-game tab: being added ... %s' % self.tab_work[1])
+            else:
+                lines.append(targets.tab_text(self.tabs.get(key)))
         self.detail.config(text='\n'.join(lines))
         self.show_others(copy)
         self.show_files(copy)
+        self.show_look(copy)
 
     def show_others(self, copy):
         mods, bad, wrong = [], {}, ''
@@ -457,12 +570,97 @@ class App:
         differs = self.files_now == 'broken' or want is not self.files_now
         self.b_files.config(state='normal' if copy is not None and differs and not self.job else 'disabled')
 
+    def show_look(self, copy):
+        now = None
+        if copy is not None:
+            try:
+                now = targets.look_state(copy)
+            except OSError:
+                now = None
+        self.look_now = now
+        key = (copy.path if copy else None, repr(now))
+        if key != self.look_key:        # (a choice that is not applied yet stays as the player made it)
+            self.look_key = key
+            made = now if isinstance(now, dict) else {}
+            navi = made.get('navi', 'auto')
+            if navi == ('red' if made.get('look') else 'game'):
+                navi = 'auto'           # (what the stamp keeps is the colour that "as the look has it" gave)
+            self.look_var.set(1 if made.get('look') else 0)
+            self.navi_var.set(dict(NAVI).get(navi, NAVI[0][1]))
+        self.look_box.config(text='Dark Link look in %s' % copy.title() if copy else 'Dark Link look')
+        if now == 'broken':
+            text = 'The look is only half made: apply once more, or remove it.'
+        elif now:
+            text = ('Made: %s. The smoke around Link and the sword\'s red glow follow the Dark Link page on the left. '
+                    'A change here is made again from your own game in a few minutes.' % targets.look_text(now))
+        else:
+            text = ('Link as Dark Link, and Navi in the colour you choose: a mod of game files that is made from '
+                    'your own game in a few minutes, and used the next time the game starts. The smoke and the '
+                    'sword\'s red glow on the Dark Link page need the look.')
+        self.look_note.config(text=text)
+        free = copy is not None and not self.job
+        self.c_look.config(state='normal' if free else 'disabled')
+        self.navi_box.config(state='readonly' if free else 'disabled')
+        self.b_look_off.config(state='normal' if free and now is not None else 'disabled')
+        self.look_choice()
+
+    def look_want(self):
+        """(the look on, Navi's choice) as the window shows them"""
+        names = {text: key for key, text in NAVI}
+        return bool(self.look_var.get()), names.get(self.navi_var.get(), 'auto')
+
+    def look_choice(self):
+        copy, now = self.selected()[0], self.look_now
+        dark, navi = self.look_want()
+        navi = navi if navi != 'auto' else 'red' if dark else 'game'
+        if isinstance(now, dict):
+            differs = (bool(now.get('look')) != dark or now.get('navi') != navi or
+                       (dark and (now.get('aura'), now.get('glow')) != ('low', 'low')))
+        else:
+            differs = now == 'broken' or dark or navi != 'game'
+        self.b_look.config(state='normal' if copy is not None and differs and not self.job else 'disabled')
+
+    def apply_look(self):
+        copy = self.selected()[0]
+        if copy is None:
+            return
+        dark, navi = self.look_want()
+        if not dark and navi in ('auto', 'game'):
+            self.remove_look()
+            return
+        args = ['look', copy.path, '--dark', 'on' if dark else 'off', '--navi', navi]
+        try:
+            replaced = [name for name, on in copy.mods() if on and name in targets.LOOK_SUPERSEDED]
+        except (OSError, install.InstallError):
+            replaced = []
+        if replaced:
+            names = ' and '.join('"%s"' % n for n in replaced)
+            if not messagebox.askokcancel(APP, 'The mod %s is on in %s. The look does what %s, and the two cannot be '
+                                          'on together.\n\nTurn %s off? Nothing is deleted: the list of other mods '
+                                          'can turn %s on again.' % (names, copy.title(), 'they do' if
+                                                                     len(replaced) > 1 else 'it does',
+                                                                     'them' if len(replaced) > 1 else 'it',
+                                                                     'them' if len(replaced) > 1 else 'it'),
+                                          parent=self.root):
+                return
+            args.append('--supersede')
+        self.start('Making the look in %s' % copy.title(), copy, args)
+
+    def remove_look(self):
+        copy = self.selected()[0]
+        if copy is None or self.look_now is None:
+            return
+        if not messagebox.askokcancel(APP, 'Remove Dark Link\'s look and Navi\'s colour from %s? Its folder goes to '
+                                      'the Recycle Bin; Apply makes it again.' % copy.title(), parent=self.root):
+            return
+        self.start('Removing the look from %s' % copy.title(), copy, ['look', copy.path, '--off'])
+
     # ---- the switches ----
 
     def show_values(self):
         self.loading = True
         for i, (o, v) in enumerate(zip(options.OPTIONS, self.values)):
-            if o['kind'] == 'button':
+            if o['kind'] in ('button', 'choice'):
                 self.inputs[i].current(v)
             else:
                 self.vars[i].set(v)
@@ -474,7 +672,7 @@ class App:
         for o, var, w in zip(options.OPTIONS, self.vars, self.inputs):
             if o['kind'] == 'switch':
                 out.append(1 if var.get() else 0)
-            elif o['kind'] == 'button':
+            elif o['kind'] in ('button', 'choice'):
                 out.append(max(0, w.current()))
             else:
                 step = o.get('step', 1)
@@ -487,7 +685,7 @@ class App:
         if self.loading:
             return
         values = self.read()
-        if i is not None and options.OPTIONS[i]['kind'] == 'button':
+        if i is not None and options.OPTIONS[i]['kind'] in ('button', 'choice'):
             self.inputs[i].selection_clear()            # (the choice is not left looking marked)
         if i is not None and options.OPTIONS[i]['kind'] == 'number':
             self.loading = True
@@ -531,6 +729,7 @@ class App:
             self.config.save()
         except OSError as e:
             self.say('The switches could not be saved: %s' % e)
+        self.giving += 1
         self.todo.put(('give', list(self.values), list(self.copies), quiet))
 
     def starting(self):
@@ -538,11 +737,23 @@ class App:
         self.show_values()
         self.give()
 
-    def given(self, done, quiet):
+    def given(self, done, quiet, report=None):
+        self.giving = max(0, self.giving - 1)
+        report = report or {}
+        if targets.record(self.config, report):     # the game settings files that hold the switches now
+            try:
+                self.config.save()
+            except OSError as e:
+                self.say('The switches could not be saved: %s' % e)
+        self.live_pushed.update(report.get('pushed') or {})
+        inis = [t[:-len(targets.INI_UNSAVED) - 2] for t in done if t.endswith(': ' + targets.INI_UNSAVED)]
+        if inis:
+            self.say('%s: %s.' % (', '.join(inis), targets.INI_UNSAVED[:1].upper() + targets.INI_UNSAVED[1:]))
         saved = [t.rpartition(': ')[0] for t in done if t.endswith(': saved')]
         live_ = [t.rpartition(': ')[0] for t in done if t.endswith(': changed in the running game')]
         failed = [t.rpartition(': ')[0] for t in done if t.endswith('could not be changed')]
         unsaved = [t[:-len(targets.UNSAVED) - 2] for t in done if t.endswith(': ' + targets.UNSAVED)]
+        held = [t[:-len(targets.LATER) - 2] for t in done if t.endswith(': ' + targets.LATER)]
         if quiet and not failed and not unsaved:
             return
         parts = []
@@ -550,6 +761,8 @@ class App:
             parts.append('changed in the running game (%s)' % ', '.join(live_))
         if saved:
             parts.append('saved in %s' % ', '.join(saved))
+        if held:
+            parts.append('saved in %s once its game has closed' % ', '.join(held))
         if failed:
             parts.append('the running game could not be changed (%s)' % ', '.join(failed))
         if unsaved:
@@ -567,9 +780,10 @@ class App:
             return
         command = cli.COMMAND[st['action']]
         if copy.kind == 'hookshot':
-            what = ('Hookshot Builder builds %s again from the code it keeps, with the mod in it.' if command == 'build'
-                    else 'The mod goes into the code that %s is built from, and Hookshot Builder then builds the '
-                         'game again.') % copy.title()
+            what = ('%s builds %s again from the code it keeps, with the mod in it.' % (copy.port.builder, copy.title())
+                    if command == 'build' else
+                    'The mod goes into the code that %s is built from, and %s then builds the game again.'
+                    % (copy.title(), copy.port.builder))
             if not messagebox.askokcancel(APP, '%s %s' % (what, QUARTER), parent=self.root):
                 return
         elif not self.clear_way(copy):
@@ -622,13 +836,14 @@ class App:
             return
         text = 'Take the mod out of %s?' % copy.title()
         if copy.kind == 'hookshot':
-            text += ' Hookshot Builder then builds the game again without it. ' + QUARTER
+            text += ' %s then builds the game again without it. %s' % (copy.port.builder, QUARTER)
         if messagebox.askokcancel(APP, text, parent=self.root):
             self.start('Removing the mod from %s' % copy.title(), copy, ['remove', copy.path])
 
     def add(self):
         folder = filedialog.askdirectory(parent=self.root, mustexist=True,
-                                         title='A Hookshot game folder, or the data folder of an emulator')
+                                         title='A Hookshot, Longshot or ReLink game folder, or the data folder of an '
+                                               'emulator')
         if not folder:
             return
         try:
@@ -660,6 +875,9 @@ class App:
     def start(self, title, copy, args):
         """Run a job as the command line does it, and show how it goes."""
         if self.job:
+            return
+        if self.tab_work:
+            self.error('The in-game tab is being added. Wait until that is done.')
             return
         if self.pending:
             self.give()                 # the job installs with the switches as they are now
@@ -750,6 +968,77 @@ class App:
         self.reload()
         self.give(quiet=True)               # the switches as they are now, into what the job made
 
+    # ---- the OoT Mods tab in Longshot's own menu (retab.py, in a thread of its own) ----
+
+    def check_tabs(self):
+        """Ask retab.py how the in-game tab stands in each Longshot copy."""
+        longs = targets.longshots(self.copies) if targets.tab_tools() else []
+        if not longs:
+            return
+        if self.tab_busy:
+            self.tab_again = True
+            return
+        self.tab_busy = True
+        threading.Thread(target=self.tab_thread, args=(longs, self.config.tab_root), daemon=True).start()
+
+    def tab_thread(self, longs, root):
+        for copy in longs:
+            try:
+                st = targets.tab_status(copy, root)
+            except Exception as e:      # (the thread always says that it is done)
+                st = dict(state='unknown', tag=None, dll_sha256=None, message=str(e))
+            self.news.put(('tab', os.path.normcase(copy.path), st))
+        self.news.put(('tabs done',))
+
+    def add_tab(self):
+        copy = self.selected()[0]
+        if copy is None or self.job or self.tab_work or self.tab_busy:
+            return
+        if copy.running():
+            self.error('The game in %s is running: close it first.' % copy.path)
+            return
+        if not messagebox.askokcancel(APP, 'Build the OoT Mods tab for the version of Longshot in %s and put it into '
+                                      'the game (its renderer, bin\\longshot_vk.dll, is replaced; Longshot\'s own '
+                                      'one is kept)? The switches stay as they are. The game must stay closed '
+                                      'meanwhile.' % copy.title(), parent=self.root):
+            return
+        self.tab_busy = True
+        self.tab_work = (os.path.normcase(copy.path), 'starting')
+        self.say('Adding the in-game tab to %s ...' % copy.title())
+        threading.Thread(target=self.tab_add_thread, args=(copy, self.config.tab_root), daemon=True).start()
+        self.show_copy()
+
+    def tab_add_thread(self, copy, root):
+        try:
+            code, last = targets.run_retab('add', copy, root, log=lambda line: self.news.put(('tab line', line)))
+        except Exception as e:          # (the thread always says that it is done)
+            code, last = 1, str(e)
+        self.news.put(('tab added', os.path.normcase(copy.path), code, last))
+
+    def tab_news(self, item):
+        if item[0] == 'tab':
+            self.tabs[item[1]] = item[2]
+        elif item[0] == 'tabs done':
+            self.tab_busy = False
+            if self.tab_again:
+                self.tab_again = False
+                self.check_tabs()
+        elif item[0] == 'tab line':
+            if self.tab_work:
+                self.tab_work = (self.tab_work[0], item[1])
+            self.say('  ' + item[1])
+            if not self.job:
+                self.stage.config(text='In-game tab: %s' % item[1])
+        elif item[0] == 'tab added':
+            self.tab_busy, self.tab_work = False, None
+            self.tabs.pop(item[1], None)
+            self.say('Done.' if item[2] == 0 else 'Not done: %s' % (item[3] or 'retab.py ended with code %s'
+                                                                     % item[2]))
+            if not self.job:
+                self.stage.config(text='In-game tab: %s' % (item[3] or ('done' if item[2] == 0 else 'not done')))
+            self.check_tabs()
+        self.show_copy()
+
     # ---- the running games ----
 
     def watch(self, programs):
@@ -766,13 +1055,16 @@ class App:
                 return
             try:
                 if what[0] == 'give':
+                    report = {}
                     with self.files:
-                        done = targets.spread_values(what[2], what[1], games, set(self.held))
-                    self.news.put(('given', done, what[3]))
+                        done = targets.spread_values(what[2], what[1], games, set(self.held), report)
+                    self.news.put(('given', done, what[3], report))
                 else:
                     self.news.put(('games', games.poll(deep=what[1])))
             except Exception:           # (the thread lives on: the next look may go well)
                 self.news.put(('trouble', traceback.format_exc()))
+                if what[0] == 'give':   # (the window counts the gives that have not reported back)
+                    self.news.put(('given', [], True, {}))
 
     def show_games(self, found):
         if not live.WINDOWS:
@@ -787,11 +1079,50 @@ class App:
             self.b_deep.pack(side='right', anchor='n')
         else:
             self.b_deep.pack_forget()
+        self.take_live(found)
         now = sorted((r.pid, r.found()) for r in found)
         if now != self.running:         # a game started or ended: is it a copy that is not in the list yet?
             self.running = now
             if targets.adopt_running(self.config, found):
                 self.reload()
+        pids = {r.pid for r in found if r.kind == 'hookshot'}
+        if self.port_pids - pids:
+            # A port's game closed: the files it kept to itself while it ran (a held Longshot copy's kept module,
+            # image.bin and settings file) get the switches now. First what its OoT Mods tab saved since the last
+            # look (the last change before quitting, or every change when its memory could not be read). Files
+            # that have the switches already are left alone.
+            self.take_inis()
+            self.give(quiet=True)
+        self.port_pids = pids
+
+    def take_live(self, found):
+        """A running Longshot game whose switches changed by themselves (the OoT Mods tab in its menu, or the
+        tab's push at start): take them, and give them to the other copies."""
+        alive = set()
+        for r in found:
+            if r.port is not ports.LONGSHOT or not r.found() or not r.count:
+                continue
+            alive.add(r.pid)
+            before = self.live_seen.get(r.pid, r.started)
+            now = list(r.opt)
+            take = targets.live_take(before, self.live_pushed.get(r.pid), now, self.values)
+            self.live_seen[r.pid] = now
+            if take is None:
+                continue
+            # Only the switches the tab changed: a change made here and not given yet stays.
+            values = targets.live_merge(before, take, self.values)
+            if values == self.values:
+                continue
+            self.values = values
+            self.show_values()
+            self.say('The switches were changed in %s (its OoT Mods tab): taken, and given to every copy.'
+                     % r.label())
+            if not self.pending:                        # (a change waiting here is given with them)
+                self.give(quiet=True)
+        for pid in [p for p in self.live_seen if p not in alive]:
+            del self.live_seen[pid]
+        for pid in [p for p in self.live_pushed if p not in alive]:
+            del self.live_pushed[pid]
 
     def deep(self):
         self.b_deep.config(state='disabled')
@@ -810,7 +1141,9 @@ class App:
                     if self.job and item[1] is self.job['proc']:
                         self.job_done(item[2])
                 elif item[0] == 'given':
-                    self.given(item[1], item[2])
+                    self.given(*item[1:])
+                elif item[0].startswith('tab'):
+                    self.tab_news(item)
                 elif item[0] == 'games':
                     self.show_games(item[1])
                 elif item[1] != self.griped:
@@ -830,6 +1163,10 @@ class App:
         if self.job:
             messagebox.showinfo(APP, '%s is still going on. The window stays open until that is done: stopping in '
                                 'the middle could leave the game half built.' % self.job['title'], parent=self.root)
+            return
+        if self.tab_work:
+            messagebox.showinfo(APP, 'The in-game tab is still being added. The window stays open until that is done '
+                                'and says whether it went in; keep the game closed meanwhile.', parent=self.root)
             return
         if self.pending:
             self.give()
