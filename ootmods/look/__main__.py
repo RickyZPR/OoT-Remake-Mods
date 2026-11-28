@@ -2,8 +2,8 @@
 """python -m ootmods.look {build,plan,selftest} (design section 1.6).
 
   build    --romfs <romfs | game folder | .nup> --out <mods dir> [--host longshot|eden|vanilla] [--host-root DIR]
-           [--look on|off] [--aura off|always|low] [--glow off|always|low] [--navi auto|game|red|...]
-           [--supersede] [--dry-run]
+           [--mods-json FILE] [--look on|off] [--aura off|always|low] [--glow off|always|low]
+           [--navi auto|game|red|...] [--supersede] [--companions-off] [--dry-run]
   plan     the same options: every stage with run/skip and why, availability and inputs (no build)
   selftest --romfs <romfs> [--ref LEVEL=PATH ...] [--level L ...] [--strict] [--keep DIR]
 
@@ -42,8 +42,12 @@ def parser():
     b.add_argument("--out", required=True, help="the mods folder the Look folder goes into")
     b.add_argument("--host", choices=("longshot", "eden", "vanilla"), default="vanilla")
     b.add_argument("--host-root")
-    b.add_argument("--mods-json", help=argparse.SUPPRESS)
+    b.add_argument("--mods-json", help="Longshot's list of mods (default: in a Longshot game folder, the one its "
+                   "game reads; elsewhere none is changed); the look's entry goes before the mods made on top of it "
+                   "there")
     b.add_argument("--supersede", action="store_true")
+    b.add_argument("--companions-off", action="store_true", help="turn off a mod made on top of the look "
+                   "(Nightmare, Longshot) that does not fit it, or that a removal would leave without it")
     b.add_argument("--dry-run", action="store_true")
     _options_args(b)
     p = sub.add_parser("plan", help="list the stages these options run")
@@ -88,23 +92,51 @@ def cmd_plan(a):
     return 0
 
 
+def _longshot_list(a):
+    """(Longshot's list of mods for this build, a check that a game which reads it runs now), for --host longshot;
+    the game folder is --host-root, else the one above --out. --mods-json when given. Else, in a Longshot game
+    folder (bin\\longshot.exe), the list its game reads, as the window finds it (targets.look_mods_json); '' in a
+    Hookshot or ReLink game folder, whose port keeps no list; and None in a folder with no port's game in it: the
+    list a launcher-started Longshot reads is then only read (hosttable.default_mods_json), never written. Other
+    hosts, or without the port's helpers: (--mods-json, None)."""
+    if a.host != "longshot":
+        return a.mods_json, None
+    try:
+        from .. import ports
+        from ..targets import Hookshot, list_busy, look_mods_json
+    except ImportError:
+        return a.mods_json, None
+    folder = os.path.abspath(a.host_root or os.path.dirname(os.path.abspath(a.out)))
+    port = ports.find(folder)
+    copy = Hookshot(folder, port=port)
+    if a.mods_json is not None:
+        path = a.mods_json
+    elif port is None or (port is ports.LONGSHOT and not os.path.isfile(os.path.join(folder, "bin", port.exe))):
+        return None, None
+    else:
+        path = look_mods_json(copy)
+    return path, ((lambda: list_busy(copy, path)) if path else None)
+
+
 def cmd_build(a):
     from . import place, writer
     from .build import build
     opts = _opts(a).resolve()
     for r in opts.reasons:
         print("note: %s" % r)
+    mods_json, busy = _longshot_list(a)
     if place.all_off(opts):                     # design 1.5: everything off removes our folder instead
         folder = os.path.join(os.path.abspath(a.out), writer.NAME)
         if a.dry_run:
             print("dry run: everything is off, would remove %s (only when it carries our stamp)" % folder)
             return 0
-        what = writer.remove_folder(a.out)
+        what = writer.remove_folder(a.out, host=a.host, host_root=a.host_root, mods_json=mods_json,
+                                    companions_off=a.companions_off, log=print)
         print("everything is off: %s" % ("%s %s" % (what, folder) if what else "no Look folder in %s" % a.out))
         return 0
     res = build(a.romfs, opts, report=print)
-    rep = writer.write(res, a.out, a.host, host_root=a.host_root, mods_json=a.mods_json, supersede=a.supersede,
-                       dry_run=a.dry_run, log=print)
+    rep = writer.write(res, a.out, a.host, host_root=a.host_root, mods_json=mods_json, supersede=a.supersede,
+                       dry_run=a.dry_run, log=print, companions_off=a.companions_off, busy=busy)
     print("%s%s: %d files, %d size-table entries raised, table %s"
           % ("dry run, would write " if a.dry_run else "", rep.folder, len(rep.files), len(rep.table_changes),
              rep.table_dec_sha256[:12]))

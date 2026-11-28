@@ -70,8 +70,11 @@ Good to know:
   does nothing in play until you let go. The window warns you when no button does the job of Plus (the pause menu)
   or of A.
 - If a copy has a hand-installed Dark Link mod on in a folder named `DarkLink` or `Nightmare`, the window offers
-  to turn it off before it makes the look, as both would change the same files. Nothing is deleted. Another mod
-  that changes Link's look, in a folder with any other name, you turn off yourself.
+  to turn it off before it makes the look, as both would change the same files. Nothing is deleted. In a Longshot
+  game folder, a `Nightmare` made on top of the look stays on beside it, as long as the look has Dark Link's look
+  on and Navi in a colour: the look goes before it in Longshot's list of mods, so that both work (Longshot has to
+  be closed for that). Removing the look turns such a `Nightmare` off as well, unless `DarkLink` is on. Another
+  mod that changes Link's look, in a folder with any other name, you turn off yourself.
 
 ## What you need
 
@@ -191,9 +194,11 @@ python install.py get             show the switches and what each can be
 python install.py files 2         make the N64 hookshot targets (--trees: trees too; --off: turn them off)
 python install.py look 2          make Dark Link's look in copy 2 (--navi black: Navi's colour; --off: remove it)
 python install.py look 2 --dark off --navi blue            only Navi's colour, without Dark Link's look
+python install.py look 2 --off --companions-off            in Longshot with Nightmare on: remove it, Nightmare off too
 python install.py set aura=off low_hearts=on rage=200      the Dark Link switches
 python install.py set remap=on remap_y=Plus remap_plus=Off Y opens the pause menu, Plus does nothing
 python install.py mods 2 "Dungeon Blood" off               turn another mod of a copy off
+python install.py mods 2 Nightmare on                      in Longshot: Nightmare on again, the look goes before it
 python install.py live            say which running games have the mod
 python install.py tab             the in-game tab in each Longshot copy (tab add 2: put it in; tab undo 2: take it out)
 python install.py -h              every command

@@ -258,13 +258,13 @@ def cmd_files(args, config, copies, log):
 def cmd_look(args, config, copies, log):
     copy = pick(config, copies, args.copy)
     if args.off:
-        done = targets.remove_look(copy)
+        done = targets.remove_look(copy, args.companions_off, say)
         say('%s: Dark Link\'s look and Navi\'s colour are %s.' % (copy.title(), 'removed' if done else 'not there'))
         return
     targets.check_look_version(copy, args.dark == 'on', args.navi)     # before any files are looked for
     romfs, where = targets.files_source(copy, copies, args.game or '', config.source, 'the look is')
     say('The game\'s files are read from %s' % where)
-    targets.build_look(copy, romfs, args.dark == 'on', args.navi, args.supersede, log)
+    targets.build_look(copy, romfs, args.dark == 'on', args.navi, args.supersede, log, args.companions_off)
     if args.game:
         remember(where)
     say('%s: %s' % (copy.title(), targets.look_text(targets.look_state(copy))))
@@ -275,6 +275,16 @@ def cmd_mods(args, config, copies, log):
     if args.name:
         if args.to not in ('on', 'off'):
             raise install.InstallError('say what the mod "%s" is to be: on or off' % args.name)
+        if args.to == 'on' and args.name in targets.look_companions(copy):
+            problem = targets.companion_on_problem(copy, args.name)
+            if problem and not args.anyway:
+                raise install.InstallError('%s%s --anyway turns "%s" on all the same.'
+                                           % (problem[:1].upper(), problem[1:], args.name))
+            if problem:
+                say('Warning: %s' % problem)
+            fixed = targets.look_put_first(copy)
+            if fixed:
+                say('The look now comes before "%s" in Longshot\'s list of mods (%s).' % (args.name, fixed))
         copy.switch(args.name, args.to == 'on')
     bad = copy.conflicts()
     mods = copy.mods()
@@ -424,13 +434,20 @@ def parser():
                    'Dark Link\'s look, else the game\'s. black: a black fairy with white glowing wings')
     s.add_argument('--off', action='store_true', help='remove the look and Navi\'s colour')
     s.add_argument('--supersede', action='store_true', help='turn off a hand-installed Dark Link or Nightmare mod '
-                   'that is on (its folder is kept), which the look replaces')
+                   'that is on (its folder is kept), which the look replaces. In a Longshot folder Nightmare, '
+                   'made on top of the look, is not turned off by this: it stays on when the look fits it, and '
+                   'when it does not, the look stops unless --companions-off is given')
+    s.add_argument('--companions-off', action='store_true', help='turn off a mod made on top of the look '
+                   '(Nightmare) when it does not fit the look as chosen, or when the look is removed (its folder '
+                   'is kept)')
     s.add_argument('--game', metavar='PATH', help='the game\'s files to make it from: your .nup dump, a folder '
                    'with the game\'s romfs, or a Hookshot, Longshot or ReLink game folder')
     s = add('mods', cmd_mods, 'list a copy\'s other mods, or turn one on or off: mods 1 "Dungeon Blood" off')
     s.add_argument('copy')
     s.add_argument('name', nargs='?')
     s.add_argument('to', nargs='?', metavar='on|off')
+    s.add_argument('--anyway', action='store_true', help='turn on a mod made on top of Dark Link\'s look '
+                   '(Nightmare, in Longshot) even when the look there does not fit it')
     s = add('add', cmd_add, 'add a copy that was not found by itself: a Hookshot, Longshot or ReLink game folder, or '
             'the data folder of an emulator')
     s.add_argument('folder')

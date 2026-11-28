@@ -535,8 +535,17 @@ class App:
         copy = self.selected()[0]
         if copy is None:
             return
+        on = bool(var.get())
         try:
-            copy.switch(name, bool(var.get()))
+            if on and name in targets.look_companions(copy):     # (Nightmare: made on top of the look)
+                problem = targets.companion_on_problem(copy, name)
+                if problem and not messagebox.askokcancel(APP, '%s%s\n\nTurn "%s" on anyway?'
+                                                          % (problem[:1].upper(), problem[1:], name),
+                                                          parent=self.root):
+                    self.show_copy()
+                    return
+                targets.look_put_first(copy)        # the look before it in Longshot's list of mods
+            copy.switch(name, on)
         except (install.InstallError, OSError) as e:
             self.error(str(e))
         self.show_copy()
@@ -630,9 +639,12 @@ class App:
             return
         args = ['look', copy.path, '--dark', 'on' if dark else 'off', '--navi', navi]
         try:
-            replaced = [name for name, on in copy.mods() if on and name in targets.LOOK_SUPERSEDED]
+            on = targets.mods_on(copy)          # (less those Longshot's own Mods menu turned off)
         except (OSError, install.InstallError):
-            replaced = []
+            on = []
+        replaced = [name for name in on if name in targets.look_superseded(copy)]
+        misfit = [] if targets.look_fits_companions(dark, navi) else [
+            name for name in on if name in targets.look_companions(copy)]
         if replaced:
             names = ' and '.join('"%s"' % n for n in replaced)
             if not messagebox.askokcancel(APP, 'The mod %s is on in %s. The look does what %s, and the two cannot be '
@@ -644,16 +656,47 @@ class App:
                                           parent=self.root):
                 return
             args.append('--supersede')
+        if misfit:
+            many = len(misfit) > 1
+            names = ' and '.join('"%s"' % n for n in misfit)
+            if not messagebox.askokcancel(APP, 'The mod %s is on in %s. %s made on top of Dark Link\'s look with '
+                                          'Navi in a colour, and a look made %s would leave %s without files %s '
+                                          'needs.\n\nTurn %s off? Nothing is deleted: the list of other mods can '
+                                          'turn %s on again once the look has Dark Link\'s look on and Navi in a '
+                                          'colour.' % (names, copy.title(), 'They are' if many else 'It is',
+                                                       "without Dark Link's look" if not dark else
+                                                       "with Navi in the game's colour",
+                                                       'them' if many else 'it', 'they' if many else 'it',
+                                                       'them' if many else 'it', 'them' if many else 'it'),
+                                          parent=self.root):
+                return
+            args.append('--companions-off')
         self.start('Making the look in %s' % copy.title(), copy, args)
 
     def remove_look(self):
         copy = self.selected()[0]
         if copy is None or self.look_now is None:
             return
-        if not messagebox.askokcancel(APP, 'Remove Dark Link\'s look and Navi\'s colour from %s? Its folder goes to '
-                                      'the Recycle Bin; Apply makes it again.' % copy.title(), parent=self.root):
+        try:
+            on = targets.mods_on(copy)
+        except (OSError, install.InstallError):
+            on = []
+        # (a mod made on top of the look misses its files without it, unless a Dark Link mod it also works on is on)
+        hang = [] if any(name in targets.LOOK_BASES for name in on) else [
+            name for name in on if name in targets.look_companions(copy)]
+        text = ('Remove Dark Link\'s look and Navi\'s colour from %s? Its folder goes to the Recycle Bin; Apply makes '
+                'it again.' % copy.title())
+        args = ['look', copy.path, '--off']
+        if hang:
+            many = len(hang) > 1
+            text += ('\n\nThe mod %s is made on top of the look and is on: without the look parts of the game would '
+                     'miss files %s needs, so %s is turned off as well. Nothing is deleted: the list of other mods '
+                     'can turn %s on again.' % (' and '.join('"%s"' % n for n in hang), 'they' if many else 'it',
+                                                'they are' if many else 'it', 'them' if many else 'it'))
+            args.append('--companions-off')
+        if not messagebox.askokcancel(APP, text, parent=self.root):
             return
-        self.start('Removing the look from %s' % copy.title(), copy, ['look', copy.path, '--off'])
+        self.start('Removing the look from %s' % copy.title(), copy, args)
 
     # ---- the switches ----
 
@@ -956,6 +999,12 @@ class App:
             path = self.ask_dump()
             if path:
                 again = job['args'] + ['--game', path]
+        elif job['args'][:1] == ['look'] and '--companions-off' not in job['args'] and '(companions off)' in text:
+            # (a mod made on top of the look does not fit it in a way the window could not see before: its files)
+            said = text.replace(' (companions off)', '')
+            if messagebox.askyesno(APP, said[:1].upper() + said[1:] + '\n\nTurn it off and go on? Nothing is '
+                                   'deleted: the list of other mods can turn it on again.', parent=self.root):
+                again = job['args'] + ['--companions-off']
         else:
             self.error('%s did not work.\n\n%s' % (job['title'], text[:1].upper() + text[1:] if text else
                                                   'The lines at the bottom of the window say more.'))

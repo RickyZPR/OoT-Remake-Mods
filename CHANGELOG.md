@@ -1,5 +1,30 @@
 # Changelog
 
+## 2.0.1
+
+Changed:
+
+- In a Longshot game folder, a hand-installed `Nightmare` mod made on top of Dark Link's look now stays on
+  beside the look, when the look has Dark Link's look on and Navi in a colour. The look goes before it in
+  Longshot's list of mods (`mods.json`), which needs Longshot closed. A look made another way would leave
+  `Nightmare` without files it needs: the window then offers to turn it off (`install.py look --companions-off`).
+- Turning `Nightmare` on in the list of other mods puts the look before it in Longshot's list of mods. When
+  the look does not fit it, the window asks first, and `install.py mods` stops and says why (`--anyway` turns
+  it on all the same).
+- Removing the look in a Longshot folder turns such a `Nightmare` off as well, unless `DarkLink` is on. The
+  window asks first (`install.py look --off --companions-off`); without the switch the removal stops and says why.
+- `DarkLink`, and `Nightmare` outside Longshot, are turned off as before.
+- A mod turned off in Longshot's own Mods menu counts as off: the window's questions and the check for
+  `Nightmare` follow it, and turning `Nightmare` on says so when the look itself is turned off there.
+- When the look finds out only while it is being made that `Nightmare` does not fit it, the window asks
+  whether to turn `Nightmare` off and go on.
+- The list of mods OoT Mods changes for Longshot is the one Longshot reads: the launcher's own
+  (`%APPDATA%\Longshot\mods.json`) as soon as there is one, also before Longshot has saved its settings there.
+- `python -m ootmods.look build --host longshot` changes Longshot's list of mods only in a Longshot game
+  folder: the list the window finds there (so `HOS_OPTIONS_FILE` too), and not while Longshot runs. A Hookshot
+  or ReLink game folder keeps no list, and in any other folder Longshot's list is only read. `--mods-json`
+  names another list.
+
 ## 2.0.0
 
 Version 1.1.0 was never released on its own; its changes are part of this version.

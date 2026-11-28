@@ -1408,7 +1408,9 @@ def remove_files(copy):
 LOOK_PACKAGES = ('zstandard', 'numpy', 'PIL', 'astc_encoder', 'texture2ddecoder')   # what making it needs
 # their pip names and tested versions (astc_encoder comes from astc-encoder-py)
 REQUIREMENTS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'requirements.txt')
-LOOK_SUPERSEDED = ('DarkLink', 'Nightmare')    # hand-installed Dark Link mods the look replaces (turned off)
+LOOK_SUPERSEDED = ('DarkLink', 'Nightmare')    # hand-installed Dark Link mods the look replaces (turned off) ...
+LOOK_COMPANIONS = ('Nightmare',)    # ... but a Longshot folder keeps Nightmare, made on top of the look, on beside it
+LOOK_BASES = ('DarkLink',)          # Nightmare also works on top of this one instead of the look
 NAVI_CHOICES = ('auto', 'game', 'red', 'blue', 'purple', 'yellow', 'green', 'black')
 NAVI_TEXT = {'auto': 'as the look has it', 'game': "the game's colour", 'red': 'red', 'blue': 'blue',
              'purple': 'purple', 'yellow': 'yellow', 'green': 'green', 'black': 'black (white glow)'}
@@ -1437,6 +1439,148 @@ def look_text(state):
     if state.get('look'):
         return "Dark Link's look, Navi %s" % navi
     return 'Navi %s (no Dark Link look)' % navi
+
+
+def look_companions(copy):
+    """The mods made on top of the look that stay on beside it in this copy: Nightmare in a Longshot folder, whose
+    list of mods loads it after the look; none elsewhere (the look turns them off there)."""
+    return LOOK_COMPANIONS if copy.kind == 'hookshot' and copy.longshot() else ()
+
+
+def look_superseded(copy):
+    """The hand-installed mods the look does what they do in this copy, so that it turns them off."""
+    keep = look_companions(copy)
+    return tuple(n for n in LOOK_SUPERSEDED if n not in keep)
+
+
+def look_fits_companions(dark, navi):
+    """Does a look made with these choices fit Nightmare? Nightmare is made on top of Dark Link's look with Navi in
+    a colour (every colour has the model row Nightmare keeps; auto is red with the look)."""
+    return bool(dark) and (navi or 'auto') != 'game'
+
+
+def look_mods_json(copy):
+    """Longshot's list of mods for a copy: beside the settings file its game reads, as the game keeps it; '' for a
+    port that keeps none (Hookshot, ReLink); None for an emulator. While that settings file is still the game
+    folder's own (the launcher's user folder has none yet, gameini.path_for), a list that is already in the user
+    folder is the one: the game the launcher starts reads it whether the settings file is there or not (Longshot's
+    mods.c state_file); with none there, it copies the game folder's list over on its next start (carry_state)."""
+    if copy.kind != 'hookshot':
+        return None
+    if not copy.longshot():
+        return ''
+    ini = copy.ini()
+    if gameini.beside(copy.path, ini) and not os.environ.get('HOS_OPTIONS_FILE') and \
+            gameini.knows_user_folder(copy.path):
+        user = gameini.user_folder()
+        if user and os.path.isfile(os.path.join(user, 'mods.json')):
+            return os.path.join(user, 'mods.json')
+    return os.path.join(os.path.dirname(ini), 'mods.json')
+
+
+def list_busy(copy, path):
+    """Does a running game read the Longshot list of mods at path now? The list beside the copy's game: that game; a
+    list that several games share (the launcher's user folder, beside HOS_OPTIONS_FILE): any running Longshot game."""
+    return copy.ini_busy(os.path.join(os.path.dirname(os.path.abspath(path)), gameini.NAME))
+
+
+def _look_busy(copy):
+    """For the look generator: does a game that reads this copy's list of mods run now? (Longshot only)"""
+    if copy.kind == 'hookshot' and copy.longshot():
+        path = look_mods_json(copy)
+        return lambda: list_busy(copy, path)
+    return None
+
+
+def list_off(copy):
+    """The mod folders Longshot's own list of mods turns off in this copy ("enabled": false, set from the game's Mods
+    menu), as the game reads the list on its next start; empty for other copies, and when the list cannot be read."""
+    path = look_mods_json(copy)
+    if not path:
+        return set()
+    try:
+        from .look import hosttable
+    except ImportError:
+        return set()
+    cur = hosttable.read_list(path, hosttable.carry_of(path, copy.path))
+    if cur.error:
+        return set()
+    return {f for f, (_, on) in hosttable.list_order(cur.entries).items() if not on}
+
+
+def mods_on(copy):
+    """The other mods the game loads in this copy: copy.mods() that are on, less those its list of mods turns off."""
+    off = list_off(copy)
+    return [n for n, on in copy.mods() if on and n not in off]
+
+
+def _base_on(copy):
+    """Is a Dark Link mod that the companions work on as well (LOOK_BASES) on in copy?"""
+    try:
+        return any(n in LOOK_BASES for n in mods_on(copy))
+    except (OSError, install.InstallError):
+        return False
+
+
+def companion_on_problem(copy, name):
+    """What goes wrong when the mod name, made on top of the look, is turned on in copy now; None when it fits (the
+    look there fits it and is on, or a Dark Link mod it works on as well is on)."""
+    if name not in look_companions(copy):
+        return None
+    state = look_state(copy)
+    if isinstance(state, dict) and look_fits_companions(state.get('look'), state.get('navi')):
+        if LOOK_NAME not in list_off(copy) or _base_on(copy):
+            return None
+        return ('"%s" is made on top of Dark Link\'s look, and the look ("%s") is turned off in Longshot\'s own Mods '
+                'menu: without it parts of the game miss the files they need. Turn the look on there first.'
+                % (name, LOOK_NAME))
+    if state is None:
+        if _base_on(copy):
+            return None
+        return ('"%s" is made on top of Dark Link\'s look, which is not in %s: without it parts of the game miss '
+                'the files they need. Make the look first (Dark Link\'s look on, Navi in a colour).'
+                % (name, copy.title()))
+    if state == 'broken':
+        return ('the look in %s is half made: make it again first (Dark Link\'s look on, Navi in a colour), then '
+                'turn "%s" on.' % (copy.title(), name))
+    made = "without Dark Link's look" if not state.get('look') else "with Navi in the game's colour"
+    return ('"%s" is made on top of Dark Link\'s look with Navi in a colour, and the look in %s is made %s: "%s" '
+            'would undo part of it, and parts of the game would miss the files they need. Make the look again '
+            'with Dark Link\'s look on and Navi in a colour first.' % (name, copy.title(), made, name))
+
+
+def look_put_first(copy):
+    """Make the look's folder load before the mods made on top of it in a Longshot folder: its entry goes right
+    before theirs in Longshot's list of mods (the game loads the mods its list names in the list's order, and the
+    later one wins a file). Returns the list's path when it was changed, else None. Refused while a Longshot game
+    runs: the game owns the list then."""
+    comps = look_companions(copy)
+    if not comps or look_state(copy) is None:
+        return None
+    names = sorted({n for n, on in copy.mods()} & set(comps))
+    if not names:
+        return None
+    try:
+        from .look import hosttable
+        from .look.stage import LookError
+    except ImportError as e:
+        raise install.InstallError('putting the look before %s needs the look generator (%s)'
+                                   % (', '.join('"%s"' % n for n in names), e))
+    path = look_mods_json(copy)
+    plan = hosttable.plan_order(path, hosttable.carry_of(path, copy.path), LOOK_NAME, names)
+    if plan.error:
+        raise install.InstallError('%s, so %s would load before the look and undo part of it'
+                                   % (plan.error, ', '.join('"%s"' % n for n in plan.late)))
+    if plan.new is None:
+        return None
+    if list_busy(copy, path):
+        raise install.InstallError('Longshot is running: close it first (the look has to come before %s in its '
+                                   'list of mods, %s)' % (', '.join('"%s"' % n for n in plan.late), path))
+    try:
+        hosttable.apply_list(plan)
+    except LookError as e:
+        raise install.InstallError(str(e))
+    return path
 
 
 def look_options(dark, navi):
@@ -1486,11 +1630,12 @@ def _look_log(log):
     return say
 
 
-def build_look(copy, romfs, dark, navi, supersede=False, log=print):
+def build_look(copy, romfs, dark, navi, supersede=False, log=print, companions_off=False):
     """Make Dark Link's look and Navi's colour in a copy from the game's files (romfs), or take the folder away
     when nothing is left to make (no look, Navi in the game's colour). supersede: turn off a hand-installed Dark
-    Link or Nightmare mod that is on (its folder is kept). Returns the writer's report, or what happened to the
-    folder when it was taken away."""
+    Link or Nightmare mod that is on (its folder is kept); in a Longshot folder Nightmare, made on top of the look,
+    stays on when the look fits it (look_fits_companions), else companions_off turns it off. Returns the writer's
+    report, or what happened to the folder when it was taken away."""
     if copy.running():
         raise install.InstallError('the game in %s is running: close it first' % copy.path)
     check_look_version(copy, dark, navi)
@@ -1510,21 +1655,24 @@ def build_look(copy, romfs, dark, navi, supersede=False, log=print):
     try:
         opts = look_options(dark, navi)
         os.makedirs(copy.mods_dir, exist_ok=True)
-        return place.install(copy, romfs, opts, supersede=supersede, log=_look_log(log))
+        return place.install(copy, romfs, opts, supersede=supersede, log=_look_log(log),
+                             mods_json=look_mods_json(copy), companions_off=companions_off, busy=_look_busy(copy))
     except (LookError, ValueError) as e:     # a missing package's message carries the pip command (look.stage)
         raise install.InstallError(str(e))
 
 
-def remove_look(copy):
-    """Take the look's folder away (to the Recycle Bin): only a folder the look generator made."""
+def remove_look(copy, companions_off=False, log=None):
+    """Take the look's folder away (to the Recycle Bin): only a folder the look generator made. In a Longshot folder
+    with Nightmare on (made on top of the look) and no Dark Link mod on under it, companions_off turns Nightmare off
+    first (its folder is kept); without it the removal is refused."""
     if copy.running():
         raise install.InstallError('the game in %s is running: close it first' % copy.path)
     try:
-        from .look import writer
+        from .look import place
         from .look.stage import LookError
     except ImportError as e:
         raise install.InstallError('removing the look needs the Python package zstandard (%s)' % e)
     try:
-        return writer.remove_folder(copy.mods_dir, LOOK_NAME)
+        return place.uninstall(copy, companions_off, mods_json=look_mods_json(copy), log=log)
     except (LookError, OSError) as e:
         raise install.InstallError(str(e))
