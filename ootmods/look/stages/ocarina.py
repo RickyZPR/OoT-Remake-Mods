@@ -82,9 +82,10 @@ def _u64(b, o): return struct.unpack_from("<Q", b, o)[0]
 
 
 # ---------------------------------------------------------------------------------------------- model copy
-def model_patches(vdec, old, new, texmap, rel):
+def model_patches(vdec, old, new, texmap, rel, project=None):
     """patches turning model `old` into `new` with the albedo references renamed; every pointer slot to each
-    renamed string must be one we know about"""
+    renamed string must be one we know about. project: the model project when it is not the model's own name
+    (file name project.old -> project.new; default old.old -> new.new)"""
     h = bfres.header(vdec)
     _need(vdec[:4] == b"FRES" and h["version"] == 0x000A0400, rel, "not a BFRES v10.4")
     _need(h["file_size"] == len(vdec) and h["num_model"] == 1, rel, "size/model count")
@@ -96,7 +97,8 @@ def model_patches(vdec, old, new, texmap, rel):
     fn_off = _u64(vdec, 0x20)
     _need(_u32(vdec, 0x10) == fn_off + 2, rel, "header 0x10 does not point at the file name")
     _need(bfres.slots_u64(vdec, fn_off, end) == {0x20}, rel, "file name slots")
-    patches.append(bfres.str_patch(vdec, fn_off, "%s.%s" % (old, old), "%s.%s" % (new, new)))
+    pj_old, pj_new = (old, new) if project is None else (project, project)
+    patches.append(bfres.str_patch(vdec, fn_off, "%s.%s" % (pj_old, old), "%s.%s" % (pj_new, new)))
     fm = _u64(vdec, 0x28)
     _need(vdec[fm:fm + 4] == b"FMDL", rel, "no FMDL")
     mn_off = _u64(vdec, fm + 8)

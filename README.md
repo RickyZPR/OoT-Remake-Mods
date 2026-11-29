@@ -6,6 +6,8 @@ the same way) and in the game folders of the PC recompiles **Hookshot**, **Longs
 
 Version 2 adds **Dark Link**: his look, red smoke around him and a red glow on the Master Sword, and if you like,
 a damage boost while his hearts are low. It also adds **Navi in other colours** and a **button layout** of your own.
+Version 2.1 makes all of Link's items dark with the look, turns young Link into young Dark Link, and lays the
+window out anew.
 
 > **No game files are included.** The installer changes your own copy of the game on your PC, and builds the
 > hookshot targets, Dark Link's look and Navi's colour from your own game files.
@@ -24,7 +26,7 @@ a damage boost while his hearts are low. It also adds **Navi in other colours** 
 | **Auto-jump** | on | Link jumps by himself when he runs off a ledge, as on the N64. |
 | **Hero Mode** | off | Link takes double damage, enemies take half and attack twice as often, and once Link has a sword and a shield, grass gives no hearts or rupees. |
 | **Dark Link: red smoke** | on | Red smoke around Dark Link. Turn it off for Dark Link without it: his red eyes stay. Needs Dark Link's look. |
-| **Dark Link: red Master Sword glow** | on | The Master Sword shines with the glow it has in the fight with Ganon, in red (in that fight too). Needs Dark Link's look. |
+| **Dark Link: red Master Sword glow** | on | The Master Sword shines with the glow it has in the fight with Ganon, in red (in that fight too). Young Link's Kokiri Sword shines the same way. Needs Dark Link's look. |
 | **Only at low hearts, with a damage boost** | off | The red smoke and the glow come only while Link's hearts are low, and while they are low his hits take more from enemies (125 to 200 %, 150 % at the start; what is left of a point counts toward the next hit on that enemy). The damage boost works without Dark Link's look too. |
 | **Low hearts at** | the N64's beeping | When Link's hearts count as low: as the N64 beeps (1 heart with up to 5 hearts, 1½ with up to 10, 2 with up to 15, 2¾ with more), or at 1, 2 or 3 hearts. |
 | **Button layout** | off | Each button does the job you pick for it, or nothing. The other mods follow the layout: a mod whose button is R3 listens to every button that does R3's job. |
@@ -38,11 +40,11 @@ Made from your own game, in your copy of it:
 | Choice | Starts as | What it does |
 |---|---|---|
 | **N64 hookshot targets** | off | The hookshot latches on to what it did on the N64: the wood of bridges, beams, scaffolds, awnings, large crates and Kakariko's roofs, and every torch stand. Trees are an optional extra. |
-| **Dark Link's look** | off | Adult Link becomes Dark Link: his model, his gear in dark colours, his voice and his red eyes. The red smoke and the red sword glow above need it. |
+| **Dark Link's look** | off | Adult Link becomes Dark Link: his model, his voice and his red eyes. Young Link becomes young Dark Link: dark grey, with grey hair and red eyes. Link's gear and items turn dark grey too, all but a few that other characters share. The red smoke and the red sword glow above need it. |
 | **Navi's colour** | the game's (red with Dark Link's look) | Red, blue, purple, yellow, green, or black with a white glow. It works with or without Dark Link's look. |
 
-These are mods of game files. They take from a few seconds to a minute or two to make (Dark Link's look took
-about a minute on the PC it was tested on; give a slower PC a few minutes), and the game uses them the next time
+These are mods of game files. They take from a few seconds to a few minutes to make (Dark Link's look took
+three to four minutes on the PC it was tested on; give a slower PC longer), and the game uses them the next time
 it starts.
 
 Good to know:
@@ -65,7 +67,15 @@ Good to know:
   same: they have their own **Remove**.
 - The Dark Link switches (smoke, glow, low hearts) change at once while the game runs. Dark Link's look and Navi's
   colour are made again when you change them, and the game shows the change the next time it starts.
-- Dark Link's look is for adult Link. Young Link keeps his own look.
+- Dark Link's look covers young Link too. The game has no dark model for him, so his own model is made dark grey,
+  with grey hair and red eyes.
+- Link's items turn dark wherever Link holds, uses or wears them, and on a shop shelf that shows the very same
+  model. A few keep their colours because other characters or the scenery share them: the bomb itself and a full
+  bottle of milk, in Link's hands too; the Deku Shield everywhere but on Link (in shops, in chests and
+  elsewhere); the Keaton, Skull, Spooky and Bunny masks on the people who wear them and in the mask shop (Link's
+  own are dark). The bottles stay see-through, only smoky; what is inside them keeps its colours. The pause menu's
+  turning pictures of the bottle and the bomb keep their colours too. The small pictures in the pause menu's
+  slots are the game's flat menu art and keep their colours; the turning picture of the chosen item shows it dark.
 - Black Navi has a black body, glowing white wings and a faint white light. The game cannot draw a true outline
   around her.
 - With the button layout on, the ocarina and the menus keep the controller as it is. A press that closes a menu
@@ -75,8 +85,11 @@ Good to know:
   to turn it off before it makes the look, as both would change the same files. Nothing is deleted. In a Longshot
   game folder, a `Nightmare` made on top of the look stays on beside it, as long as the look has Dark Link's look
   on and Navi in a colour: the look goes before it in Longshot's list of mods, so that both work (Longshot has to
-  be closed for that). Removing the look turns such a `Nightmare` off as well, unless `DarkLink` is on. Another
-  mod that changes Link's look, in a folder with any other name, you turn off yourself.
+  be closed for that). Removing the look turns such a `Nightmare` off as well, unless `DarkLink` is on. A
+  `Nightmare` made on top of a version 2.0 look does not fit the 2.1 look: making the look stops and says so,
+  and the window offers to turn it off. Keep it off until it has been made again on top of the 2.1 look:
+  turning it on again (in **Other mods**, or `install.py mods`) does not check which look it was made on.
+  Another mod that changes Link's look, in a folder with any other name, you turn off yourself.
 
 ## What you need
 
@@ -114,7 +127,7 @@ Good to know:
    lives in it.
 2. Close the game.
 3. Open **`OoT Mods.cmd`** (or `OoT Mods.pyw`).
-4. The window lists every copy of the game it finds. Pick one and press **Install**.
+4. The window's **Game copies** page lists every copy of the game it finds. Pick one and press **Install**.
 5. Set the switches as you like. They are saved in every copy that has the mod.
 
 If a copy is missing from the list, press **Add a copy...** and choose the Hookshot, Longshot or ReLink game
@@ -126,9 +139,10 @@ own list are found by themselves.
 1. Install Longshot with the **Longshot Launcher** and build your game there once, as usual.
 2. Close the game, then open **`OoT Mods.cmd`**. Your Longshot game is in the list by itself.
 3. Pick it and press **Install**. The game is built again with the mod (5 to 15 minutes).
-4. For Dark Link: in the **Dark Link look** box, tick **Dark Link's look**, choose Navi's colour and press
-   **Apply**. It is made from the Longshot folder's own files: nothing else is needed.
-5. Set the switches on the **Mods**, **Dark Link** and **Buttons** pages, then start the game as you always do.
+4. For Dark Link: on the **Dark Link** page, tick **Dark Link's look**, choose Navi's colour on the **Navi**
+   page and press **Apply** (on either page: one Apply makes both). It is made from the Longshot folder's own
+   files: nothing else is needed.
+5. Set the switches on the other pages, then start the game as you always do.
 6. If you like, press **Add the in-game tab**. The switches then also sit in Longshot's own menu (Insert or F1),
    in a tab of their own, **OoT Mods**, after Debug. This builds Longshot's renderer (`bin\longshot_vk.dll`)
    again with the tab, from the tools the Longshot Launcher keeps for your game's version (about a minute, a few
@@ -142,9 +156,10 @@ own list are found by themselves.
 2. Open **`OoT Mods.cmd`**, pick the Lichii copy and press **Install**. That takes a few seconds: an emulator
    needs no build.
 3. For Dark Link's look and Navi's colour, first install the Python packages (see *What you need*). Then tick
-   **Dark Link's look** in the **Dark Link look** box, choose Navi's colour and press **Apply**. With no
-   Hookshot, Longshot or ReLink game folder on the PC, the window asks for your dump of the game.
-4. Set the switches on the three pages and start the game in Lichii.
+   **Dark Link's look** on the **Dark Link** page, choose Navi's colour on the **Navi** page and press
+   **Apply**. With no Hookshot, Longshot or ReLink game folder on the PC, the window asks for your dump of the
+   game.
+4. Set the switches on the other pages and start the game in Lichii.
 
 If another mod in a copy replaces the game's code file `main` (for example *Manual Shield + Favorite*), it
 cannot work beside this one. The window says so and offers to turn it off; nothing is deleted.
@@ -156,31 +171,41 @@ cannot work beside this one. The window says so and offers to turn it off; nothi
 | A new version of the **emulator** | Nothing to do. The mod sits in the emulator's mod folder, which an update leaves alone. |
 | A new version of **Hookshot Builder**, or of **Longshot** or **ReLink** through its launcher, builds the game again | Nothing to do. The mod is in the code the game folder keeps, so every build has it. Should the copy say **Repair** after an update, one click puts the mod back. |
 | A new version of **Longshot**, when the in-game tab was in | The update puts Longshot's own renderer back, so the tab is gone; the mod and your switches stay. The window says **In-game tab: missing**: press **Add the in-game tab again**. |
-| A new version of **this mod** | Open the new window. Copies with an older version say **Update**. Your switches carry over. |
-| A new version of **the game**, or a Hookshot, Longshot or ReLink game folder made again from the dump | Open the window. The copy says **Repair** or **Install**: one click fits the mod to the game again. An emulator asks for your dump of the new version. Dark Link's look and Navi's colour are made for version 1.1.1 of the game only: with another version, making them stops and says so. Remove them then (**Remove** in the **Dark Link look** box) until a version of this mod knows the new game. |
+| A new version of **this mod** | Open the new window. Copies with an older version say **Update**. Your switches carry over. In a Longshot copy with the in-game tab, the window then says **In-game tab: missing**: press **Add the in-game tab again**. A Dark Link look made by an older version that lacks something newer says so on the **Dark Link** page: **Apply** makes it again, with the Navi colour it had. |
+| A new version of **the game**, or a Hookshot, Longshot or ReLink game folder made again from the dump | Open the window. The copy says **Repair** or **Install**: one click fits the mod to the game again. An emulator asks for your dump of the new version. Dark Link's look and Navi's colour are made for version 1.1.1 of the game only: with another version, making them stops and says so. Remove them then (**Remove** on the **Dark Link** page) until a version of this mod knows the new game. |
 
 The mod is not tied to one version of the game. It finds each place it needs by the shape of the code around
 it. If a part cannot be found in a new version, that part is left out and named, and the others still work.
 
 ## The window
 
+![The Combat & Shield page](docs/window.png)
+
+The pages are in the bar on the left; Ctrl+1 to Ctrl+6 switch between them. The band at the top names the copy of
+the game the pages work on, with a menu to pick another.
+
+- **Combat & Shield**: the shield's switches and Hero Mode.
+- **Movement & Items**: the sprint, auto-jump and quick swap, and the **hookshot targets**: Off, as on the N64,
+  or as on the N64 with trees too. **Apply** builds the files (some seconds; about 180 MB).
+- **Buttons**: the button layout.
+- **Dark Link**: his **look** (**Apply** makes it from your game; **Remove** puts the folder in the Recycle Bin),
+  the red smoke and the red sword glow, and the low hearts and the damage boost.
+- **Navi**: her colour, picked from swatches. It is made together with Dark Link's look: one **Apply** for both.
+- **Game copies**: how the mod stands in each copy (Installed, Not installed, Update, Repair) with one button
+  that does what is needed, plus **Remove**, and **Add a copy...** for a copy the window did not find. For a
+  Longshot copy it says whether the OoT Mods tab is in Longshot's own menu, with a button that puts it in when
+  it is not; a change made in the tab shows in the window too, and the other way round. **Other mods** turns a
+  copy's other mods on and off. This is how *Dungeon Blood* (by REXCRAFT88) is switched if you have it. It is
+  not part of this project.
+
+The switches change at any time: a running game gets them at once, and every copy with the mod saves them.
+**Starting values**, under the pages, puts every switch back as the mod comes. At the bottom, **Running now**
+says which running games have the mod; for an emulator it does not recognize, press **Search the running
+emulator**. **Log** (Ctrl+L opens and closes it) shows what the window did.
+
 ![The Buttons page, with A and B swapped](docs/window-buttons.png)
 
-- **Switches**, on three pages: **Mods** (the shield, quick swap, sprint, auto-jump, Hero Mode), **Dark Link**
-  (smoke, glow, low hearts and the damage boost) and **Buttons** (the button layout). Change them at any time. A
-  running game gets them at once, and every copy with the mod saves them.
-- **Copies of the game**: how the mod stands in each (Installed, Not installed, Update, Repair) with one button
-  that does what is needed, plus **Remove**.
-- **Other mods in this copy**: turn a copy's other mods on and off. This is how *Dungeon Blood*
-  (by REXCRAFT88) is switched if you have it. It is not part of this project.
-- **Hookshot targets**: Off, as on the N64, or as on the N64 with trees too. **Apply** builds the files (some
-  seconds; about 180 MB).
-- **Dark Link look**: Dark Link's look on or off, and Navi's colour. **Apply** makes them from your game;
-  **Remove** puts the folder in the Recycle Bin.
-- **In-game tab** (Longshot copies): whether the OoT Mods tab is in Longshot's own menu, and a button that puts
-  it in when it is not. A change made in the tab shows in the window too, and the other way round.
-- **Running now**: says which running games have the mod. For an emulator it does not recognize, press
-  **Search the running emulator**.
+![The Navi page](docs/window-navi.png)
 
 ## Command line
 
@@ -259,6 +284,18 @@ python install.py -h              every command
   window reached the tab, values that don't fit were left out, and the save files were left unchanged. Those runs
   had no window, and Longshot scrolls its lists only in a window, so their pictures show the tab's first rows; the
   rows further down were checked by what the game wrote.
+- Version 2.1 was tested with game version 1.1.1 in a Longshot game (v3.1.1, a test copy). Dark Link's look was
+  made by the installer (`install.py look`) from that game folder's own files and loaded in the game. Young Link
+  showed as young Dark Link with red eyes; the dark Deku Shield and the Kokiri Sword showed in the pause menu and
+  were equipped without trouble; the pause menu's turning pictures of the Fairy Slingshot, the Boomerang,
+  Bombchus, Magic Beans, Deku Nuts and Deku Sticks were dark, and those of the bottle and the bomb kept their
+  colours. Adult Dark Link was seen in a fight. Masks being worn, items in Link's hand and shop shelves were not
+  looked at in the game: which files turn dark, and that a texture or model another character shares keeps its
+  colours for them, was checked on the PC by tests of the made files. The Kokiri Sword's red glow was not seen in
+  the game (that test copy has an older module). A `Nightmare` made on a version 2.0 look stopped the making of
+  the 2.1 look, which said so and changed nothing, and one made on the 2.1 look stayed on beside it. Version 2.1
+  was not tried in Lichii or another emulator. The new window was tested on the PC with stand-in copies of the
+  game, not beside a running game.
 - Game dumps were read with the readers Hookshot Builder brings. Reading one with the `zbic` package from
   `requirements.txt` instead follows that package's documented use, but was not run.
 
@@ -274,8 +311,10 @@ The switches live in a small block of the module's data. The window writes that 
 and in the memory of a running game.
 
 Dark Link's look and Navi's colour are made by `ootmods/look` from your game's own files: adult Link gets the
-game's Dark Link model, his gear's textures are made dark, his voice is the voice of the Dark Link you fight, and
-Navi's model and light are coloured. The red smoke and the red sword glow are added to the game's own effects, and
+game's Dark Link model, young Link's own model is made dark grey with grey hair and red eyes, the textures of
+his gear and items are made dark (a texture that another character or the scenery shares gets a dark copy that
+only Link's models use), his voice is the voice of the Dark Link you fight, and Navi's model and light are
+coloured. The red smoke and the red sword glow are added to the game's own effects, and
 the module turns them on and off through two properties of the game's effect system while the game runs. The
 files go into a mod folder of their own, `OoT Mods - Look`, with a size table that has room for them.
 

@@ -1585,11 +1585,18 @@ def look_put_first(copy):
 
 def look_options(dark, navi):
     """The look's options for the window's two choices. With the look, the smoke and the sword's red glow are made
-    so that the mod's switches (the Dark Link page) turn them on and off while the game runs."""
+    so that the mod's switches (the Dark Link page) turn them on and off while the game runs. The look also darkens
+    his other items and young Link (2.1); without it there is neither."""
     from .look.options import LookOptions
     if dark:
-        return LookOptions(look=True, aura='low', glow='low', navi=navi or 'auto')
-    return LookOptions(look=False, aura='off', glow='off', navi=navi or 'auto')
+        return LookOptions(look=True, aura='low', glow='low', navi=navi or 'auto', items=True, child=True)
+    return LookOptions(look=False, aura='off', glow='off', navi=navi or 'auto', items=False, child=False)
+
+
+def look_outdated(state):
+    """True when a look made with the look on lacks a part this version makes (a 2.0 look has no dark items and no
+    young Dark Link): applying once more brings it up to date."""
+    return isinstance(state, dict) and bool(state.get('look')) and not (state.get('items') and state.get('child'))
 
 
 # The look is made from this version's files only (look/fingerprints.py). It is also the version the module is made
@@ -1613,7 +1620,8 @@ def check_look_version(copy, dark, navi):
 
 
 LOOK_STEPS = {'dl_model': "Dark Link's model", 'armor': 'his tunics and boots', 'weapons': 'his swords and shields',
-              'gear_tex': 'the colours of his gear', 'ocarina': 'his ocarina', 'aura': 'the red smoke',
+              'gear_tex': 'the colours of his gear', 'ocarina': 'his ocarina', 'items': 'his items',
+              'dl_child': "young Link's look", 'aura': 'the red smoke',
               'spin': 'the red spin attack', 'voice': 'his voice', 'navi_colour': "Navi's colour",
               'aura_prop': 'the switch for the smoke and the glow', 'glow': "the sword's red glow"}
 

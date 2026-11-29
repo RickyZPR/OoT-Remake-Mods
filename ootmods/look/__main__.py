@@ -3,7 +3,8 @@
 
   build    --romfs <romfs | game folder | .nup> --out <mods dir> [--host longshot|eden|vanilla] [--host-root DIR]
            [--mods-json FILE] [--look on|off] [--aura off|always|low] [--glow off|always|low]
-           [--navi auto|game|red|...] [--supersede] [--companions-off] [--dry-run]
+           [--navi auto|game|red|...] [--items on|off] [--child on|off] [--supersede] [--companions-off]
+           [--dry-run]
   plan     the same options: every stage with run/skip and why, availability and inputs (no build)
   selftest --romfs <romfs> [--ref LEVEL=PATH ...] [--level L ...] [--strict] [--keep DIR]
 
@@ -29,6 +30,8 @@ def _options_args(p):
     p.add_argument("--aura", choices=AURA)
     p.add_argument("--glow", choices=GLOW)
     p.add_argument("--navi", choices=NAVI)
+    p.add_argument("--items", choices=("on", "off"), help="his other items dark grey (needs the look)")
+    p.add_argument("--child", choices=("on", "off"), help="young Link dark too (needs the look)")
     p.add_argument("--glowfix", choices=GLOWFIX, help=argparse.SUPPRESS)
     p.add_argument("--upto", choices=LEVELS, help=argparse.SUPPRESS)
     p.add_argument("--experimental", action="store_const", const=True, default=None, help=argparse.SUPPRESS)

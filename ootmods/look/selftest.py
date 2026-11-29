@@ -7,7 +7,15 @@ Rungs (expected.LEVELS holds each reference's decompressed size/sha256 and entri
   probe2               look on, aura low, glow low, glowfix s5; aura off must build the same files
   probe3               probe2 with glowfix flare (an installed reference: files and entries, no table)
   probe4               probe2 with glowfix slash (an installed reference: files and entries, no table)
-Checks without a reference:
+  v2.1                 look 2.1: aura low, glow low, glowfix slash, items and child on (the reference is this
+                       generator's own build, kept as a regression guard: the in-game look is not yet confirmed)
+Every rung above except v2.1 pins items and child off (the 2.1 parts did not exist in those references).
+Checks without a reference (items and child off unless named):
+  items-only           the defaults with items on: the files differing from v4.2 are exactly stages/items.py's
+                       OUTPUTS, the models keep their vanilla length, in ActorInfo only the Deku Shield row
+                       differs (FmdbName), and the new ModelInfo has its extra size-table entry
+  child-only           the defaults with child on (glow off, so no Kokiri Sword glow): the files differing from v4.2
+                       are exactly stages/dl_child.py's OUTPUTS and the child models keep their vanilla length
   glow-always          look on, aura low, glow always, glowfix s5: only the Weapon_Sword_Master pack differs from
                        probe2, inside it only the root AINB, inside that only N4's 4-byte FalseValue (re-read
                        0 -> 1); the pack's entry equals probe2's (same size, pack rule)
@@ -29,21 +37,26 @@ from .build import build
 from .options import LookOptions
 from .stage import PACK_SWORD_MASTER, Ctx, LookError, MissingDependency
 
+OFF21 = dict(items=False, child=False)          # the 2.1 parts, off for the references made before them
 RUNGS = {
-    "v2": dict(upto="v2"),
-    "v3": dict(upto="v3"),
-    "v4": dict(upto="v4"),
-    "v4.1": dict(upto="v4.1"),
-    "v4.2": dict(),
-    "probe2": dict(aura="low", glow="low", glowfix="s5"),
-    "probe3": dict(aura="low", glow="low", glowfix="flare"),
-    "probe4": dict(aura="low", glow="low", glowfix="slash"),
+    "v2": dict(OFF21, upto="v2"),
+    "v3": dict(OFF21, upto="v3"),
+    "v4": dict(OFF21, upto="v4"),
+    "v4.1": dict(OFF21, upto="v4.1"),
+    "v4.2": dict(OFF21),
+    "probe2": dict(OFF21, aura="low", glow="low", glowfix="s5"),
+    "probe3": dict(OFF21, aura="low", glow="low", glowfix="flare"),
+    "probe4": dict(OFF21, aura="low", glow="low", glowfix="slash"),
+    "v2.1": dict(aura="low", glow="low", glowfix="slash", items=True, child=True),
 }
 CHECKS = {
-    "glow-always": dict(aura="low", glow="always", glowfix="s5"),
-    "lookoff-glow": dict(look=False, glow="always", glowfix="slash"),
-    "lookoff-navi": dict(look=False, navi="red"),
+    "glow-always": dict(OFF21, aura="low", glow="always", glowfix="s5"),
+    "lookoff-glow": dict(OFF21, look=False, glow="always", glowfix="slash"),
+    "lookoff-navi": dict(OFF21, look=False, navi="red"),
+    "items-only": dict(items=True, child=False),
+    "child-only": dict(items=False, child=True),
 }
+PART_CHECKS = {"items-only": "items", "child-only": "dl_child"}     # check -> the stage whose OUTPUTS may differ
 ORDER = tuple(RUNGS) + tuple(CHECKS)
 SWORD_AINB = "AI/Weapon_Sword_Master.root.ainb"
 VSETB_SWORD = "Effect/Weapon_Sword_Master.Nin_Ounce_NVN2.vsetb.byml.zs"
@@ -239,6 +252,32 @@ def ainb_always_problems(old, new):
     return probs
 
 
+def part_check(r, name, base, res, prep):
+    """items-only / child-only against the v4.2 build (see the module doc)"""
+    from .lib import byml, rsdb
+    from .stage import ACTORINFO
+    mod = _stages.load(PART_CHECKS[name])
+    want = sorted(set(mod.OUTPUTS))
+    d = _diff_rels(base.files, res.files)
+    r.add("exact" if d == want else "FAIL", "(files differing from v4.2)",
+          "%d = %s OUTPUTS" % (len(d), mod.NAME) if d == want
+          else "extra %s, missing %s" % (sorted(set(d) - set(want))[:4], sorted(set(want) - set(d))[:4]))
+    van = res.vanilla
+    grown = [rel for rel in want if rel.startswith("Model/") and van.exists(rel)
+             and len(res.files.get(rel, b"")) != len(van.vanilla(rel))]
+    r.add("FAIL" if grown else "exact", "(model lengths)", "changed: %s" % grown[:3] if grown else "vanilla")
+    if name == "items-only":
+        a, b = rsdb.Rows(base.files[ACTORINFO]), rsdb.Rows(res.files[ACTORINFO])
+        rows = sorted(rid for rid in b.byid if rid not in a.byid or not byml.same(a.byid[rid], b.byid[rid]))
+        row = mod.DEKU["row"]
+        ok = rows == [row] and {k for k in b.row(row) if not byml.same(b.row(row).get(k), a.row(row).get(k))}             == {"FmdbName"} and b.row(row)["FmdbName"] == mod.DEKU["dark"]
+        r.add("exact" if ok else "FAIL", ACTORINFO, "only %s FmdbName" % row if ok else "rows differing: %s" % rows[:4])
+        extra = {e.key: e.entry for e in prep.entries if e.source == "extra"}
+        key = mod.DEKU["mi_new"]
+        r.add("exact" if extra.get(key) == mod.EXTRA_ENTRY else "FAIL", "(extra entry)",
+              "%s %s" % (key, extra.get(key)))
+
+
 def _boundary_eps():
     try:
         from .lib import dsp
@@ -284,6 +323,8 @@ def run(romfs, levels=None, *, refs=None, strict=False, log=print, keep=None, fi
         need = []
         if name == "glow-always" or name == "lookoff-glow":
             need = [options_for("probe2")] if name == "glow-always" else []
+        elif name in PART_CHECKS:
+            need = [options_for("v4.2")]
         for o in need:
             miss.update(unavailable(o))
         if miss:
@@ -362,6 +403,9 @@ def run(romfs, levels=None, *, refs=None, strict=False, log=print, keep=None, fi
                         probs = ainb_always_problems(a[SWORD_AINB], b[SWORD_AINB])
                         r.add("FAIL" if probs else "exact", SWORD_AINB,
                               "; ".join(probs) or "only %s N%d %s 0 -> 1" % (AINB_NODE, AINB_NODE_INDEX, AINB_INPUT))
+            elif name in PART_CHECKS:
+                base = get("v4.2", options_for("v4.2"))[0]
+                part_check(r, name, base, res, prep)
             elif name == "lookoff-navi":
                 from . import navi
                 p = navi.TEST_PRESETS["red-v42"]

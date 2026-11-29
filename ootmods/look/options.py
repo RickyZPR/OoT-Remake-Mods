@@ -1,14 +1,16 @@
 # Look generator: build options, their checks and how they resolve to stage parameters. Part of OoT Remake Mods.
 """LookOptions (design section 2) and resolve().
 
-The user-facing options are look, aura, glow and navi. upto, experimental and glowfix are INTERNAL (selftest ladder
-and in-game probes); the GUI never sets them. Defaults = Dark Link v4.2 (look on, aura always, glow off, navi auto).
+The user-facing options are look, aura, glow, navi, items and child. upto, experimental and glowfix are INTERNAL
+(selftest ladder and in-game probes); the GUI never sets them. Defaults = Dark Link v4.2 (look on, aura always, glow
+off, navi auto) plus the 2.1 parts: items (his other items dark grey) and child (young Link dark) on.
 
 resolve() returns a ResolvedOptions (a LookOptions with navi_preset and reasons), the object every stage receives:
   - navi auto -> red with the look on, game with it off; an explicit choice wins.
   - red = the look's frozen RED_V42 dict (stages/navi_colour.py), with the look on or off; game = None; the other
     colours = navi.get_preset(name) (black = the in-game pick "Black (white glow)").
-  - upto != full (ladder v2..v4.1): navi game, aura always, glow off.
+  - upto != full (ladder v2..v4.1): navi game, aura always, glow off, items off, child off.
+  - look off: items off and child off (both are parts of the look), with a reason when they were on.
   - look off + aura not off + not experimental: aura off, with a reason in .reasons.
 Two pairs are refused, because the game code (src/look.c) lights the Master Sword only where Link has the property
 OotModsAura, which stage aura_prop gives him (aura off / low with the look, or with experimental), and takes that
@@ -66,6 +68,8 @@ class LookOptions:
     upto: str = "full"                # INTERNAL (selftest ladder): v2 | v3 | v4 | v4.1 | full
     experimental: bool = False        # INTERNAL: allow aura with look off (untested in game)
     glowfix: str = "slash"            # INTERNAL: s5 | flare = s5 + flare red | slash = flare + the swing streak red
+    items: bool = True                # his other items dark grey (masks, bottles, bow, Kokiri Sword ...; needs look)
+    child: bool = True                # young Link dark too, and the Kokiri Sword's glow (needs look)
 
     resolved = False                  # class attribute; True on ResolvedOptions
 
@@ -75,7 +79,8 @@ class LookOptions:
                            glow=_choice("glow", self.glow, GLOW), navi=_choice("navi", self.navi, NAVI),
                            upto=_choice("upto", self.upto, LEVELS),
                            experimental=_bool("experimental", self.experimental),
-                           glowfix=_choice("glowfix", self.glowfix, GLOWFIX))
+                           glowfix=_choice("glowfix", self.glowfix, GLOWFIX),
+                           items=_bool("items", self.items), child=_bool("child", self.child))
 
     def at_least(self, level) -> bool:
         """True when the ladder level upto reaches level (v2 < v3 < v4 < v4.1 < full)"""
@@ -105,6 +110,7 @@ class LookOptions:
         o = self.validate()
         reasons = []
         look, aura, glow, navi = o.look, o.aura, o.glow, o.navi
+        items, child = o.items, o.child
         if o.upto != "full":
             if not look:
                 raise OptionError("upto %s is a ladder level of the look; it needs look on" % o.upto)
@@ -112,6 +118,15 @@ class LookOptions:
                 if have != want and not (name == "navi" and have == "auto"):
                     reasons.append("%s %s -> %s: ladder level %s" % (name, have, want, o.upto))
             navi, aura, glow = "game", "always", "off"
+            for name, have in (("items", items), ("child", child)):
+                if have:
+                    reasons.append("%s on -> off: ladder level %s" % (name, o.upto))
+            items = child = False
+        if not look:
+            for name, have in (("items", items), ("child", child)):
+                if have:
+                    reasons.append("%s on -> off: it is a part of the Dark Link look" % name)
+            items = child = False
         if not look and aura != "off" and not o.experimental:
             reasons.append("aura %s -> off: the aura needs the Dark Link look (untested on Link's own model)" % aura)
             aura = "off"
@@ -127,7 +142,7 @@ class LookOptions:
         if navi == "auto":
             navi = "red" if look else "game"
         return ResolvedOptions(look=look, aura=aura, glow=glow, navi=navi, upto=o.upto,
-                               experimental=o.experimental, glowfix=o.glowfix,
+                               experimental=o.experimental, glowfix=o.glowfix, items=items, child=child,
                                navi_preset=_navi_preset(navi), reasons=tuple(reasons))
 
 

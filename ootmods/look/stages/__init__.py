@@ -16,12 +16,15 @@ ORDER = (
     "weapons",       # 3  look and upto >= v3           sword/shields/sheath packs, ActorInfo rows
     "gear_tex",      # 4  look and upto >= v3           6 recoloured textures
     "ocarina",       # 5  look and upto >= v4           dark ocarina + holder
-    "aura",          # 6  look (or experimental)        ELink2 aura, EffectFileInfo, Effect/Player_Adult vsetb
-    "spin",          # 7  look and upto >= v4           ELink2 red spin charge
-    "voice",         # 8  look and upto >= v4           boss voice (off at v4, match from v4.1)
-    "navi_colour",   # 9  resolved navi != game         Navi colour through navi.apply
-    "aura_prop",     # 10 aura in (off, low), aura on   ELink2 S3 + RSDB S4
-    "glow",          # 11 glow != off                   Weapon_Sword_Master vsetb (+ AINB for always)
+    "items",         # 6  look and items                his other items dark grey (textures, a few models)
+    "dl_child",      # 7  look and child                young Link dark (Player_Child textures and models)
+    "aura",          # 8  look (or experimental)        ELink2 aura, EffectFileInfo, Effect/Player_Adult vsetb
+    "spin",          # 9  look and upto >= v4           ELink2 red spin charge
+    "voice",         # 10 look and upto >= v4           boss voice (off at v4, match from v4.1)
+    "navi_colour",   # 11 resolved navi != game         Navi colour through navi.apply
+    "aura_prop",     # 12 aura in (off, low), aura on   ELink2 S3 + RSDB S4
+    "glow",          # 13 glow != off                   Weapon_Sword_Master vsetb (+ AINB for always;
+                     #                                  + the Kokiri Sword's pack and row with child on)
 )
 
 
@@ -43,12 +46,14 @@ def explain(opts) -> list:
         "weapons": (o.look and o.at_least("v3"), "look and upto >= v3"),
         "gear_tex": (o.look and o.at_least("v3"), "look and upto >= v3"),
         "ocarina": (o.look and o.at_least("v4"), "look and upto >= v4"),
+        "items": (o.look and o.items, "look and items"),
+        "dl_child": (o.look and o.child, "look and child"),
         "aura": (_aura_on(o), "look (or experimental with aura on)"),
         "spin": (o.look and o.at_least("v4"), "look and upto >= v4"),
         "voice": (o.look and o.at_least("v4"), "look and upto >= v4 (voice %s)" % o.voice_level),
         "navi_colour": (o.navi_preset is not None, "navi %s" % o.navi),
         "aura_prop": (_aura_on(o) and o.aura in ("off", "low"), "aura %s (off/low carry the property)" % o.aura),
-        "glow": (o.glow != "off", "glow %s" % o.glow),
+        "glow": (o.glow != "off", "glow %s%s" % (o.glow, " (+ Kokiri Sword)" if o.child else "")),
     }
     return [(name, bool(rows[name][0]), rows[name][1]) for name in ORDER]
 

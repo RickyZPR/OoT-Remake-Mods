@@ -121,7 +121,9 @@ def show(n, copy):
                                            if files == 'broken' else targets.FILES_TEXT[files]))
     look = targets.look_state(copy)
     if look is not None:
-        say('     Look: %s%s' % (targets.look_text(look), ' (install.py look %d)' % n if look == 'broken' else ''))
+        say('     Look: %s%s' % (targets.look_text(look), ' (install.py look %d)' % n if look == 'broken' else
+                                 ' (made by an older OoT Mods: make it again, with the same Navi colour, to add '
+                                 'the dark items and young Dark Link)' if targets.look_outdated(look) else ''))
     bad = copy.conflicts()
     for name, on in copy.mods():
         if on and name in bad:

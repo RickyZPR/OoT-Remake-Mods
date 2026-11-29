@@ -33,12 +33,12 @@ if sys.version_info < (3, 8):
 try:
     import tkinter as tk
     from tkinter import filedialog, messagebox, ttk
-    from tkinter import font as tkfont
 except ImportError:
     stop('This Python has no tkinter, which the window is made with. Install Python from python.org (its '
          'installer brings tkinter), or use the command line: python install.py')
 
 from ootmods import __version__, cli, install, live, options, ports, settings, targets    # noqa: E402
+from ootmods import winlayout as layout, winwidgets as ww                                 # noqa: E402
 
 POLL = 2.0              # seconds between two looks at the running games
 DELAY = 350             # ms from a change of a switch to saving it
@@ -53,6 +53,7 @@ NAVI = [('auto', 'As the look has it (red with Dark Link)'), ('game', 'The game\
         ('black', 'Black (white glow)')]
 DOING = {'Install': 'Installing the mod in %s', 'Update': 'Updating the mod in %s',
          'Repair': 'Repairing the mod in %s', 'Build': 'Building %s'}
+CHIP = {'Install': 'Not installed', 'Update': 'Update ready', 'Repair': 'Needs repair', 'Build': 'Needs a build'}
 QUARTER = 'That takes about a quarter of an hour, and the game must stay closed meanwhile.'
 
 
@@ -95,13 +96,13 @@ class App:
         self.rows = self.others_key = self.files_key = self.look_key = None     # what the lists show now
         self.build()
         self.reload(first=True)
+        if not self.copies:
+            self.show_page('copies')
         root.update_idletasks()
-        wide, high = root.winfo_reqwidth(), root.winfo_reqheight()
-        spare = max(0, self.log.winfo_reqheight() - self.px(30))    # the lines at the bottom may shrink to one
-        root.minsize(wide, high - spare)
-        room = root.winfo_screenheight() - self.px(96)              # (less the taskbar and the window's title)
-        if high > room:                                             # a small screen
-            root.geometry('%dx%d' % (wide, max(high - spare, room)))
+        wide = min(self.px(1000), root.winfo_screenwidth() - self.px(40))
+        high = min(self.px(700), root.winfo_screenheight() - self.px(96))     # (less the taskbar and the title)
+        root.minsize(min(self.px(820), wide), min(self.px(560), high))
+        root.geometry('%dx%d' % (wide, high))
         self.todo.put(('look', False))
         # The switches the window shows, into every copy that has the mod: a copy may have missed the last
         # change (its file was in use, or the window closed before the change was written). Copies that have
@@ -120,230 +121,439 @@ class App:
     # ---- the window's parts ----
 
     def build(self):
+        """A pause menu: the band at the top, the pages on the left, the page on the right, and a status line at
+        the bottom (with the log above it, opened with its button or Ctrl+L)."""
         px = self.px
-        style = ttk.Style()
-        style.configure('Treeview', rowheight=px(24))
-        for option in ('foreground', 'background'):     # (Tk 8.6.9 drops the colours of rows without this)
-            style.map('Treeview', **{option: [e for e in style.map('Treeview', query_opt=option)
-                                              if e[:2] != ('!disabled', '!selected')]})
-        style.configure('Help.TLabel', foreground='#5f5f5f')
-        style.configure('Warn.TLabel', foreground='#b3261e')
-        base = tkfont.nametofont('TkDefaultFont')
-        size = base.cget('size')
-        self.small = base.copy()
-        self.small.configure(size=size - 1 if size > 8 else size)
-        self.bold = base.copy()
-        self.bold.configure(weight='bold')
+        theme = self.theme = ww.Theme(self.root, self.unit)
+        c, f = theme.c, theme.f
+        self.small, self.bold = f['small'], f['row']
+        root = self.root
+        root.configure(bg=c['parch100'])
+        root.columnconfigure(0, weight=1)
+        root.rowconfigure(1, weight=1)
+        self.header = ww.Header(root, theme, 'v' + __version__, self.copy_menu)
+        self.header.grid(row=0, column=0, sticky='ew')
+        body = tk.Frame(root, bg=c['parch100'])
+        body.grid(row=1, column=0, sticky='nsew')
+        body.columnconfigure(1, weight=1)
+        body.rowconfigure(0, weight=1)
+        self.side = ww.Sidebar(body, theme, [(k, layout.PAGE_TITLE[k], k) for k in layout.PAGE_KEYS],
+                               layout.GROUPS, lambda key: self.show_page(key, focus=True))
+        self.side.grid(row=0, column=0, sticky='ns')
+        stack = tk.Frame(body, bg=c['parch100'])
+        stack.grid(row=0, column=1, sticky='nsew')
+        stack.rowconfigure(0, weight=1)
+        stack.columnconfigure(0, weight=1)
+        self.pages, self.heads, self.cards, self.first = {}, {}, {}, {}
+        self.page = None
+        self.clash = ww.Banners(lambda text: layout.clash_pages([text]))
+        self.note = ww.Banners(layout.note_pages)
+        for key in layout.PAGE_KEYS:
+            self.build_page(stack, key)
+        self.build_switches()
+        self.build_look()
+        self.build_copies()
+        self.build_bottom()
+        self.b_start = ttk.Button(self.side.footer, text='Starting values', style='Side.TButton',
+                                  command=self.starting)
+        self.b_start.pack(anchor='w', padx=(px(18), px(12)))
+        tk.Label(self.side.footer, text='Every switch back as the mod comes', bg=c['forest900'], fg=c['side_dim'],
+                 font=f['tiny'], anchor='w', justify='left').pack(anchor='w', padx=px(18), pady=(px(4), px(10)))
+        tk.Label(self.side.footer, text='Ctrl+1 ... Ctrl+6  pages\nCtrl+L  the log', bg=c['forest900'],
+                 fg=c['side_dim'], font=f['tiny'], anchor='w', justify='left').pack(anchor='w', padx=px(18))
+        self.keys()
+        self.show_page(layout.PAGE_KEYS[0])
 
-        outer = ttk.Frame(self.root, padding=px(10))
-        outer.pack(fill='both', expand=True)
-        outer.columnconfigure(1, weight=1)
-        outer.rowconfigure(1, weight=1)                 # (a taller window has more lines at the bottom)
-        left = ttk.LabelFrame(outer, text='Switches', padding=px(10))
-        left.grid(row=0, column=0, sticky='nsew', padx=(0, px(10)))
-        right = ttk.Frame(outer)
-        right.grid(row=0, column=1, sticky='nsew')
-        bottom = ttk.Frame(outer)
-        bottom.grid(row=1, column=0, columnspan=2, sticky='nsew', pady=(px(10), 0))
-        self.build_switches(left)
-        self.build_copies(right)
-        self.build_bottom(bottom)
+    def build_page(self, stack, key):
+        """A page: its title, the line under it, a gold rule, the warnings (settings pages), and its sections."""
+        px, c, f = self.px, self.theme.c, self.theme.f
+        page = ww.ScrollPage(stack, self.theme)
+        page.grid(row=0, column=0, sticky='nsew')
+        page.grid_remove()
+        self.pages[key] = page
+        inner = page.inner = tk.Frame(page.body, bg=c['parch100'])
+        inner.pack(fill='x', padx=px(28), pady=(px(18), px(24)))
+        tk.Label(inner, text=layout.PAGE_TITLE[key], bg=c['parch100'], fg=c['title'], font=f['title'],
+                 anchor='w').pack(fill='x')
+        sub = tk.Label(inner, text=layout.PAGE_SUB[key], bg=c['parch100'], fg=c['ink600'], font=f['help'],
+                       anchor='w', justify='left')
+        sub.pack(fill='x', pady=(px(2), 0))
+        sub.bind('<Configure>', lambda e, w=sub: w.config(wraplength=max(px(200), e.width - px(4))))
+        rule = tk.Canvas(inner, height=px(14), bg=c['parch100'], highlightthickness=0, bd=0)
+        rule.pack(fill='x', pady=(px(6), px(10)))
 
-    def build_switches(self, box):
-        px = self.px
-        n = len(options.OPTIONS)
+        def draw(e, cv=rule):
+            cv.delete('all')
+            m, d = px(7), px(5)
+            cv.create_line(0, m, e.width, m, fill=c['border'])
+            cv.create_line(0, m, px(120), m, fill=c['gold500'], width=max(1, px(2)))
+            cv.create_polygon(px(126), m, px(126) + d, m - d, px(126) + 2 * d, m, px(126) + d, m + d,
+                              fill=c['gold500'], outline=c['gold700'])
+        rule.bind('<Configure>', draw)
+        mark = tk.Frame(inner, bg=c['parch100'], height=1)
+        mark.pack(fill='x')
+        if key in layout.SETTINGS_PAGES:
+            self.clash.add(ww.Banner(inner, self.theme, 'clash'), mark, key)
+            self.note.add(ww.Banner(inner, self.theme, 'note'), mark, key)
+        for sec, title in layout.sections(key, options.OPTIONS):
+            if title is not None:
+                head = tk.Frame(inner, bg=c['parch100'])
+                head.pack(fill='x', pady=(px(4), px(6)))
+                label = tk.Label(head, text=title, bg=c['parch100'], fg=c['title'], font=f['section'], anchor='w')
+                label.pack(side='left')
+                note = tk.Label(head, text=layout.SECTION_NOTE.get((key, sec), ''), bg=c['parch100'],
+                                fg=c['ink600'], font=f['tiny'], anchor='e')
+                note.pack(side='right')
+                self.heads[(key, sec)] = (label, note)
+            card = ww.Card(inner, self.theme)
+            card.pack(fill='x', pady=(0, px(16)))
+            self.cards[(key, sec)] = card
+
+    def build_switches(self):
+        """The switches of options.py, each on its page (winlayout.py says where), the same for every copy."""
+        px, theme, opts = self.px, self.theme, options.OPTIONS
+        n = len(opts)
         self.vars, self.inputs, self.greyed, self.shown = [None] * n, [None] * n, [None] * n, {}
-        first = {}                      # part of the mod -> its main switch
-        for i, o in enumerate(options.OPTIONS):
-            first.setdefault(o['feature'], i)
-        self.parents = [None if first[o['feature']] == i else first[o['feature']]
-                        for i, o in enumerate(options.OPTIONS)]
-        # A switch that belongs to another is shown right under it, wherever it is in the list (a new one is
-        # always added at the list's end).
-        order = [j for i in range(n) if self.parents[i] is None
-                 for j in [i] + [k for k in range(n) if self.parents[k] == i]]
-        # Pages: the mods, Dark Link's look (page="darklink") and the button layout (page="buttons").
-        box.columnconfigure(0, weight=1)
-        pages = ttk.Notebook(box)
-        pages.grid(row=0, column=0, sticky='nsew')
-        page_of, rows = {}, {}
-        for name, title in (('mods', 'Mods'), ('darklink', 'Dark Link'), ('buttons', 'Buttons')):
-            frame = ttk.Frame(pages, padding=px(8))
-            frame.columnconfigure(1, weight=1)
-            pages.add(frame, text=title)
-            page_of[name], rows[name] = frame, 0
-        cells, compact = None, 0        # the button layout's rows: two to a line, without their help
-        for i in order:
-            o = options.OPTIONS[i]
-            name = o.get('page', 'mods')
-            page, row = page_of[name], rows[name]
-            parent = self.parents[i]
-            indent = px(20) if parent is not None else 0
-            gap = px(3) if parent is not None else (px(8) if row else 0)
+        self.parents = layout.parents(opts)
+        self.row_of, self.compact = [None] * n, {}
+        place = layout.placement(opts)
+        cells = {}                      # card -> (the frame of compact rows, how many it has)
+        for i in layout.order(opts):
+            o = opts[i]
+            page, sec = place[i]
+            card = self.cards[(page, sec)]
             change = lambda *_, i=i: self.changed(i)        # noqa: E731
-            if o.get('compact'):
-                if cells is None:
-                    cells = ttk.Frame(page)
-                    cells.grid(row=row, column=0, columnspan=2, sticky='w', padx=(indent, 0), pady=(px(6), 0))
-                    rows[name] = row + 1
-                line, col = compact // 2, 2 * (compact % 2)
-                label = ttk.Label(cells, text=o['text'])
-                label.grid(row=line, column=col, sticky='w', padx=(px(18) if col else 0, px(8)), pady=(px(3), 0))
+            if o.get('compact'):        # a line of the button layout: two to a line, without help
+                if card not in cells:
+                    grid = tk.Frame(card, bg=theme.c['card'])
+                    grid.pack(fill='x', padx=px(14), pady=(px(10), px(4)))
+                    cells[card] = [grid, 0]
+                grid, k = cells[card]
                 var = tk.StringVar()
-                w = ttk.Combobox(cells, textvariable=var, state='readonly', width=12, values=options.labels(o))
-                w.bind('<<ComboboxSelected>>', change)
-                w.grid(row=line, column=col + 1, sticky='w', pady=(px(3), 0))
-                self.vars[i], self.inputs[i], self.greyed[i] = var, w, [label, w]
-                compact += 1
+                row = ww.CompactRow(grid, theme, o['text'], var, options.labels(o), change)
+                row.grid(row=k // 2, column=k % 2, sticky='w', padx=(0, px(36)), pady=px(5))
+                row.combo.bind('<MouseWheel>', lambda e: (self.wheel(e), 'break')[1])
+                cells[card][1] = k + 1
+                self.vars[i], self.inputs[i], self.greyed[i] = var, row.combo, [row]
+                self.compact[i] = row
+                self.first.setdefault(page, row.combo)
                 continue
-            cells, compact = None, 0
-            if o['kind'] == 'switch':
+            child = self.parents[i] is not None
+            row = ww.Row(card, theme, layout.title(o), layout.help_text(o), indent=child)
+            card.add_row(row, line=not child)
+            kind = layout.control(o)
+            if kind == 'pill':
                 var = tk.IntVar()
-                w = ttk.Checkbutton(page, text=o['text'], variable=var, command=change)
-                w.grid(row=row, column=0, columnspan=2, sticky='w', padx=(indent, 0), pady=(gap, 0))
-                greyed = [w]
-            else:
-                label = ttk.Label(page, text=o['text'])
-                label.grid(row=row, column=0, sticky='w', padx=(indent, px(10)), pady=(gap, 0))
-                if o['kind'] in ('button', 'choice'):
-                    var = tk.StringVar()
-                    w = ttk.Combobox(page, textvariable=var, state='readonly', width=24, values=options.labels(o))
-                    w.bind('<<ComboboxSelected>>', change)
-                    w.grid(row=row, column=1, sticky='w', pady=(gap, 0))
-                    greyed = [label, w]
-                else:
+                w = ww.Pill(row.right, theme, var, command=change)
+            elif kind == 'chips':
+                if o['kind'] == 'number':
                     var = tk.DoubleVar()
-                    frame = ttk.Frame(page)
-                    frame.grid(row=row, column=1, sticky='w', pady=(gap, 0))
-                    w = ttk.Scale(frame, from_=o['least'], to=o['most'], variable=var, length=px(130),
-                                  command=change)
-                    w.pack(side='left')
-                    self.shown[i] = ttk.Label(frame, width=7)
-                    self.shown[i].pack(side='left', padx=(px(8), 0))
-                    greyed = [label, w, self.shown[i]]
-            self.vars[i] = var
-            self.inputs[i] = w
-            self.greyed[i] = greyed
-            text = ttk.Label(page, text=o['help'], style='Help.TLabel', font=self.small, wraplength=px(370),
-                             justify='left')
-            text.grid(row=row + 1, column=0, columnspan=2, sticky='w',
-                      padx=(indent + (px(20) if o['kind'] == 'switch' else 0), 0))
-            rows[name] = row + 2
-        self.clash = ttk.Label(box, style='Warn.TLabel', font=self.small, wraplength=px(390), justify='left')
-        self.clash.grid(row=1, column=0, sticky='w', pady=(px(8), 0))
-        self.note = ttk.Label(box, font=self.small, wraplength=px(390), justify='left')
-        self.note.grid(row=2, column=0, sticky='w')
-        box.rowconfigure(3, weight=1)
-        self.b_start = ttk.Button(box, text='Starting values', command=self.starting)
-        self.b_start.grid(row=4, column=0, sticky='w', pady=(px(6), 0))
+                    w = ww.Chips(row.right, theme, layout.chip_labels(o), var, values=layout.number_values(o),
+                                 command=change)
+                else:
+                    var = tk.StringVar()
+                    w = ww.Chips(row.right, theme, layout.chip_labels(o), var, values=options.labels(o),
+                                 command=change)
+            elif kind == 'stepper':
+                var = tk.DoubleVar()
+                w = ww.Stepper(row.right, theme, var, o['least'], o['most'], o.get('step', 1), command=change)
+                self.shown[i] = w.value_label
+            else:
+                var = tk.StringVar()
+                w = ttk.Combobox(row.right, textvariable=var, state='readonly', width=26, values=options.labels(o),
+                                 style='Remap.TCombobox')
+                w.bind('<<ComboboxSelected>>', change)
+                w.bind('<MouseWheel>', lambda e: (self.wheel(e), 'break')[1])
+            w.pack(side='left')
+            row.attach(w)
+            self.vars[i], self.inputs[i], self.greyed[i], self.row_of[i] = var, w, [row], row
+            self.first.setdefault(page, row)
+        rows = self.cards.get(('buttons', 'rows'))
+        if rows is not None:
+            foot = tk.Frame(rows, bg=theme.c['card'])
+            foot.pack(fill='x', padx=px(14), pady=(px(4), px(12)))
+            self.b_reset = ttk.Button(foot, text='Reset rows to the game\'s', style='Card.TButton',
+                                      command=self.reset_rows)
+            self.b_reset.pack(side='left')
+            tk.Label(foot, text='every button back to its own job (the gold dots mark the moved ones)',
+                     bg=theme.c['card'], fg=theme.c['ink600'], font=theme.f['help']).pack(side='left',
+                                                                                     padx=(px(10), 0))
+        else:
+            self.b_reset = None
 
-    def build_copies(self, box):
-        px = self.px
-        games = ttk.LabelFrame(box, text='Your copies of the game', padding=px(10))
-        games.pack(fill='both', expand=True)
-        ttk.Label(games, style='Help.TLabel', font=self.small, wraplength=px(560), justify='left',
-                  text='Pick a copy and install the mod in it. The switches on the left are then the same in every '
-                       'copy, and a change shows at once in a game that is running.').pack(anchor='w')
-        self.tree = ttk.Treeview(games, columns=('name', 'state'), show='headings', height=5, selectmode='browse')
+    def build_look(self):
+        """The game files made for the copy that is picked: Dark Link's look and Navi's colour (one Apply for
+        both, on either page), and the hookshot targets."""
+        px, theme, c = self.px, self.theme, self.theme.c
+        # Dark Link's look
+        self.look_box, self.effects_need = self.heads[('darklink', 'look')][0], self.heads[('darklink', 'effects')][1]
+        self.effects_need.config(fg=c['gold700'])
+        card = self.cards[('darklink', 'look')]
+        row = self.look_row = ww.Row(card, theme, 'Dark Link\'s look', '', tag='apply')
+        card.add_row(row)
+        self.look_var = tk.IntVar(value=0)
+        self.look_now = None
+        self.c_look = ww.Pill(row.right, theme, self.look_var, command=self.look_choice)
+        self.c_look.pack(side='left')
+        self.b_look = ttk.Button(row.right, text='Apply', style='Gold.TButton', command=self.apply_look)
+        self.b_look.pack(side='left', padx=(px(12), 0))
+        self.b_look_off = ttk.Button(row.right, text='Remove', style='Card.TButton', command=self.remove_look)
+        self.b_look_off.pack(side='left', padx=(px(6), 0))
+        row.attach(self.c_look, self.b_look, self.b_look_off)
+        self.look_note = row.help
+        self.first['darklink'] = row
+        # Navi's colour
+        card = self.cards[('navi', 'colour')]
+        self.navi_var = tk.StringVar(value=NAVI[0][1])
+        items = [(key, text) + layout.NAVI_SWATCH.get(key, (text, '#BFE3FF')) for key, text in NAVI]
+        self.navi_box = ww.Swatches(card, theme, items, self.navi_var, command=self.look_choice)
+        self.navi_box.pack(fill='x', padx=px(8), pady=(px(8), px(4)))
+        card.line()
+        foot = tk.Frame(card, bg=c['card'])
+        foot.pack(fill='x', padx=px(14), pady=px(12))
+        self.b_navi_off = ttk.Button(foot, text='Remove', style='Card.TButton', command=self.remove_look)
+        self.b_navi_off.pack(side='right')
+        self.b_navi = ttk.Button(foot, text='Apply', style='Gold.TButton', command=self.apply_look)
+        self.b_navi.pack(side='right', padx=(0, px(6)))
+        self.navi_state = tk.Label(foot, bg=c['card'], fg=c['ink900'], font=theme.f['small'], anchor='w',
+                                   justify='left')
+        self.navi_state.pack(side='left', fill='x', expand=True)
+        foot.bind('<Configure>', lambda e: self.navi_state.config(wraplength=max(px(160), e.width - px(200))))
+        self.first['navi'] = self.navi_box
+        # the hookshot targets
+        self.targets_box = self.heads[('move', 'hookshot')][0]
+        card = self.cards[('move', 'hookshot')]
+        row = self.files_row = ww.Row(card, theme, 'What the hookshot can grab', '', tag='apply')
+        card.add_row(row)
+        self.files_var = tk.StringVar(value='off')
+        self.files_now = None
+        self.files_chips = ww.Chips(row.right, theme, [layout.FILES_SHORT.get(k, t) for k, _, t in FILES],
+                                    self.files_var, values=[k for k, _, _ in FILES], command=self.files_choice)
+        self.files_chips.pack(side='left')
+        self.b_files = ttk.Button(row.right, text='Apply', style='Gold.TButton', command=self.apply_files)
+        self.b_files.pack(side='left', padx=(px(12), 0))
+        row.attach(self.files_chips, self.b_files)
+        self.files_note = row.help
+
+    def build_copies(self):
+        px, theme, c = self.px, self.theme, self.theme.c
+        card = self.cards[('copies', 'copies')]
+        intro = tk.Label(card, bg=c['card'], fg=c['ink600'], font=theme.f['help'], justify='left', anchor='w',
+                         text='The switches are the same in every copy that has the mod, and a change shows at once '
+                              'in a game that is running.')
+        intro.pack(fill='x', padx=px(14), pady=(px(10), 0))
+        intro.bind('<Configure>', lambda e: intro.config(wraplength=max(px(200), e.width - px(4))))
+        self.tree = ttk.Treeview(card, columns=('name', 'state'), show='headings', height=5, selectmode='browse',
+                                 style='Copies.Treeview')
         self.tree.heading('name', text='Game', anchor='w')
         self.tree.heading('state', text='The mod', anchor='w')
         self.tree.column('name', width=px(190), stretch=False)
         self.tree.column('state', width=px(370), stretch=True)
-        self.tree.tag_configure('ok', foreground='#0b6a0b')
-        self.tree.tag_configure('todo', foreground='#9a5b00')
-        self.tree.pack(fill='both', expand=True, pady=(px(6), 0))
+        self.tree.tag_configure('ok', foreground=c['ok'])
+        self.tree.tag_configure('todo', foreground=c['todo'])
+        self.tree.pack(fill='x', padx=px(14), pady=(px(8), 0))
         self.tree.bind('<<TreeviewSelect>>', lambda e: self.show_copy())
-        row = ttk.Frame(games)
-        row.pack(fill='x', pady=(px(8), 0))
-        self.b_act = ttk.Button(row, text='Install', command=self.act)
-        self.b_fit = ttk.Button(row, text='Fit to a game dump...', command=self.fit)
-        self.b_remove = ttk.Button(row, text='Remove', command=self.remove)
-        self.b_refresh = ttk.Button(row, text='Refresh', command=self.reload)
-        self.b_forget = ttk.Button(row, text='Forget', command=self.forget)
-        self.b_add = ttk.Button(row, text='Add a copy...', command=self.add)
+        self.first['copies'] = self.tree
+        row = tk.Frame(card, bg=c['card'])
+        row.pack(fill='x', padx=px(14), pady=(px(10), 0))
+        self.b_act = ttk.Button(row, text='Install', style='Gold.TButton', command=self.act)
+        self.b_fit = ttk.Button(row, text='Fit to a game dump...', style='Card.TButton', command=self.fit)
+        self.b_remove = ttk.Button(row, text='Remove', style='Card.TButton', command=self.remove)
+        self.b_refresh = ttk.Button(row, text='Refresh', style='Card.TButton', command=self.reload)
+        self.b_forget = ttk.Button(row, text='Forget', style='Card.TButton', command=self.forget)
+        self.b_add = ttk.Button(row, text='Add a copy...', style='Card.TButton', command=self.add)
         for b in (self.b_act, self.b_fit, self.b_remove):
             b.pack(side='left', padx=(0, px(6)))
-        for b in (self.b_refresh, self.b_forget, self.b_add):
+        for b in (self.b_add, self.b_forget, self.b_refresh):
             b.pack(side='right', padx=(px(6), 0))
-        hold = ttk.Frame(games, height=px(118))         # (a fixed height: the window does not jump)
-        hold.pack(fill='x', pady=(px(8), 0))
+        hold = tk.Frame(card, bg=c['card'], height=px(124))     # (a fixed height: the page does not jump)
+        hold.pack(fill='x', padx=px(14), pady=(px(10), px(12)))
         hold.pack_propagate(False)
-        self.detail = ttk.Label(hold, wraplength=px(560), justify='left', anchor='nw')
+        self.detail = tk.Label(hold, bg=c['card'], fg=c['ink900'], font=theme.f['small'], justify='left',
+                               anchor='nw')
         self.detail.pack(fill='both', expand=True)
-        self.b_tab = ttk.Button(hold, text='Add the in-game tab again', command=self.add_tab)    # (when needed)
+        hold.bind('<Configure>', lambda e: self.detail.config(wraplength=max(px(200), e.width - px(4))))
+        self.b_tab = ttk.Button(hold, text='Add the in-game tab again', style='Card.TButton',
+                                command=self.add_tab)    # (when needed)
 
-        self.others = ttk.LabelFrame(box, text='Other mods', padding=px(10))
-        self.others.pack(fill='x', pady=(px(10), 0))
-        self.others_body = ttk.Frame(self.others)
+        self.others = self.heads[('copies', 'others')][0]
+        card = self.cards[('copies', 'others')]
+        self.others_body = tk.Frame(card, bg=c['card'])
         self.others_body.pack(fill='x')
-        self.others_note = ttk.Label(self.others, style='Warn.TLabel', wraplength=px(560), justify='left')
+        self.others_note = tk.Label(card, bg=c['clash_bg'], fg=c['clash_fg'], font=theme.f['small'],
+                                    justify='left', anchor='w', padx=px(10), pady=px(6))
 
-        targets_box = self.targets_box = ttk.LabelFrame(box, text='Hookshot targets', padding=px(10))
-        targets_box.pack(fill='x', pady=(px(10), 0))
-        row = ttk.Frame(targets_box)
-        row.pack(fill='x')
-        self.files_var = tk.StringVar(value='off')
-        self.files_now = None
-        self.radios = []
-        for key, _, text in FILES:
-            b = ttk.Radiobutton(row, text=text, value=key, variable=self.files_var, command=self.files_choice)
-            b.pack(side='left', padx=(0, px(14)))
-            self.radios.append(b)
-        self.b_files = ttk.Button(row, text='Apply', command=self.apply_files)
-        self.b_files.pack(side='right')
-        self.files_note = ttk.Label(targets_box, style='Help.TLabel', font=self.small, wraplength=px(560),
-                                    justify='left')
-        self.files_note.pack(anchor='w', pady=(px(4), 0))
-
-        look_box = self.look_box = ttk.LabelFrame(box, text='Dark Link look', padding=px(10))
-        look_box.pack(fill='x', pady=(px(10), 0))
-        row = ttk.Frame(look_box)
-        row.pack(fill='x')
-        self.look_var = tk.IntVar(value=0)
-        self.look_now = None
-        self.c_look = ttk.Checkbutton(row, text='Dark Link\'s look (his model, gear, voice and red eyes)',
-                                      variable=self.look_var, command=self.look_choice)
-        self.c_look.pack(side='left')
-        self.b_look_off = ttk.Button(row, text='Remove', command=self.remove_look)
-        self.b_look_off.pack(side='right')
-        self.b_look = ttk.Button(row, text='Apply', command=self.apply_look)
-        self.b_look.pack(side='right', padx=(0, px(6)))
-        row = ttk.Frame(look_box)
-        row.pack(fill='x', pady=(px(6), 0))
-        ttk.Label(row, text='Navi:').pack(side='left')
-        self.navi_var = tk.StringVar(value=NAVI[0][1])
-        self.navi_box = ttk.Combobox(row, textvariable=self.navi_var, state='readonly', width=36,
-                                     values=[text for _, text in NAVI])
-        self.navi_box.pack(side='left', padx=(px(6), 0))
-        self.navi_box.bind('<<ComboboxSelected>>', lambda e: self.look_choice())
-        self.look_note = ttk.Label(look_box, style='Help.TLabel', font=self.small, wraplength=px(560),
-                                   justify='left')
-        self.look_note.pack(anchor='w', pady=(px(4), 0))
-
-    def build_bottom(self, box):
-        px = self.px
-        box.columnconfigure(0, weight=1)
-        box.rowconfigure(2, weight=1)
-        top = ttk.Frame(box)
-        top.grid(row=0, column=0, sticky='ew')
-        ttk.Label(top, text='Running now:', font=self.bold).pack(side='left', anchor='n')
-        self.live = ttk.Label(top, text='Looking ...', justify='left', wraplength=px(700))
-        self.live.pack(side='left', anchor='n', padx=(px(8), 0))
-        self.b_deep = ttk.Button(top, text='Search the running emulator', command=self.deep)    # (shown when needed)
-        mid = ttk.Frame(box)
-        mid.grid(row=1, column=0, sticky='ew', pady=(px(8), 0))
-        self.bar = ttk.Progressbar(mid, mode='determinate', maximum=1000, length=px(240))
-        self.bar.pack(side='left')
-        self.stage = ttk.Label(mid)
-        self.stage.pack(side='left', padx=(px(8), 0))
-        frame = ttk.Frame(box)
-        frame.grid(row=2, column=0, sticky='nsew', pady=(px(6), 0))
-        self.log = tk.Text(frame, height=4, wrap='word', state='disabled', font='TkDefaultFont', relief='solid',
-                           borderwidth=1, padx=px(6), pady=px(4))
-        bar = ttk.Scrollbar(frame, command=self.log.yview)
+    def build_bottom(self):
+        """The status line (the running games, what is going on) and the log above it."""
+        px, theme, c, f = self.px, self.theme, self.theme.c, self.theme.f
+        drawer = self.log_box = tk.Frame(self.root, bg=c['status'])
+        drawer.grid(row=2, column=0, sticky='ew')
+        self.log = tk.Text(drawer, height=8, wrap='word', state='disabled', font=f['small'], relief='flat',
+                           borderwidth=0, padx=px(10), pady=px(6), bg='#10261A', fg=c['status_text'],
+                           insertbackground=c['status_text'], selectbackground=c['forest600'],
+                           highlightthickness=1, highlightbackground=c['gold700'], highlightcolor=c['gold500'])
+        bar = ttk.Scrollbar(drawer, command=self.log.yview, style='Log.Vertical.TScrollbar')
         self.log.config(yscrollcommand=bar.set)
         bar.pack(side='right', fill='y')
         self.log.pack(side='left', fill='both', expand=True)
+        drawer.grid_remove()
+        self.log_open = False
+        line = tk.Frame(self.root, bg=c['status'])
+        line.grid(row=3, column=0, sticky='ew')
+        tk.Frame(line, bg=c['gold700'], height=1).pack(side='top', fill='x')
+        inside = tk.Frame(line, bg=c['status'])
+        inside.pack(fill='x', padx=px(12), pady=px(5))
+        self.b_log = ttk.Button(inside, text='Log ▴', style='Status.TButton', command=self.toggle_log)
+        self.b_log.pack(side='right', padx=(px(8), 0))
+        self.stage = tk.Label(inside, bg=c['status'], fg=c['gold300'], font=f['small'], justify='right',
+                              anchor='e', wraplength=px(380))
+        self.stage.pack(side='right', padx=(px(8), 0))
+        self.b_deep = ttk.Button(inside, text='Search the running emulator', style='Status.TButton',
+                                 command=self.deep)     # (shown when needed)
+        self.bar = ttk.Progressbar(inside, mode='determinate', maximum=1000, length=px(150),
+                                   style='Gold.Horizontal.TProgressbar')      # (shown while a job goes on)
+        self.live_dot = tk.Canvas(inside, width=px(12), height=px(12), bg=c['status'], highlightthickness=0, bd=0)
+        self.live_dot.create_oval(1, 1, px(11), px(11), fill=c['idle'], outline=ww.mix(c['idle'], c['status']),
+                                  tags=('dot',))
+        self.live_dot.pack(side='left', anchor='n', pady=(px(3), 0))
+        tk.Label(inside, text='Running now:', bg=c['status'], fg=c['gold300'], font=f['row']).pack(
+            side='left', anchor='n', padx=(px(6), 0))
+        self.live = tk.Label(inside, text='Looking ...', bg=c['status'], fg=c['status_text'], font=f['small'],
+                             justify='left', anchor='w', wraplength=px(420))
+        self.live.pack(side='left', anchor='n', padx=(px(8), 0), pady=(px(1), 0), fill='x', expand=True)
+
+    # ---- moving about ----
+
+    def keys(self):
+        root = self.root
+        for n, key in enumerate(layout.PAGE_KEYS, 1):
+            root.bind('<Control-Key-%d>' % n, lambda e, key=key: self.show_page(key, focus=True) or 'break')
+        root.bind('<Control-Tab>', lambda e: self.turn(1))
+        for seq in ('<Control-Shift-Tab>', '<Control-ISO_Left_Tab>'):
+            try:
+                root.bind(seq, lambda e: self.turn(-1))
+            except tk.TclError:         # (no such key here)
+                pass
+        root.bind('<F5>', lambda e: self.reload() if str(self.b_refresh.cget('state')) != 'disabled' else None)
+        root.bind('<Control-l>', lambda e: self.toggle_log() or 'break')
+        root.bind('<Control-L>', lambda e: self.toggle_log() or 'break')
+        root.bind('<Escape>', lambda e: self.toggle_log(False))
+        root.bind_all('<FocusIn>', self.focused, add='+')
+        root.bind_all('<MouseWheel>', self.wheel, add='+')
+
+    def show_page(self, key, focus=False):
+        """Show a page (its key in winlayout.PAGES; the 2.0 names mods/darklink/buttons work too). focus: put the
+        keyboard focus on its first switch."""
+        key = key if key in self.pages else layout.PAGE_FALLBACK.get(key, layout.PAGE_KEYS[0])
+        if key != self.page:
+            if self.page:
+                self.pages[self.page].grid_remove()
+            self.page = key
+            self.pages[key].grid()
+            self.pages[key].top()
+            self.side.select(key)
+        if focus and key in self.first:
+            self.first[key].focus_set()
+        return None
+
+    def turn(self, d):
+        keys = layout.PAGE_KEYS
+        self.show_page(keys[(keys.index(self.page) + d) % len(keys)], focus=True)
+        return 'break'
+
+    def focused(self, e):
+        """A switch got the keyboard focus: scroll it into view."""
+        w = e.widget
+        if not isinstance(w, tk.Misc) or not self.page:
+            return
+        page = self.pages[self.page]
+        if str(w).startswith(str(page.body) + '.'):
+            self.root.after_idle(lambda: page.see(w))
+
+    def wheel(self, e):
+        """The mouse wheel scrolls the page under the pointer (a list or the log scrolls itself)."""
+        try:
+            w = self.root.winfo_containing(e.x_root, e.y_root)
+        except (tk.TclError, KeyError):
+            return
+        if w is None or not self.page or w.winfo_class() in ('Treeview', 'Text', 'Listbox'):
+            return
+        page = self.pages[self.page]
+        if str(w) == str(page) or str(w).startswith(str(page) + '.'):
+            page.wheel(e.delta)
+
+    def toggle_log(self, show=None):
+        shown = self.log_open
+        show = not shown if show is None else show
+        self.log_open = show
+        if show and not shown:
+            self.log_box.grid()
+            self.log.see('end')
+        elif not show and shown:
+            self.log_box.grid_remove()
+        self.b_log.config(text='Log ▾' if show else 'Log ▴')
+
+    def copy_menu(self, event):
+        """The copy chip in the band at the top: pick another copy, or go to the copies."""
+        c = self.theme.c
+        menu = tk.Menu(self.root, tearoff=0, bg=c['card'], fg=c['ink900'], activebackground=c['forest600'],
+                       activeforeground=c['on_text'], font=self.theme.f['body'])
+        picked = self.tree.selection()
+        for n, copy in enumerate(self.copies):
+            mark = '✓  ' if picked and picked[0] == str(n) else '     '
+            menu.add_command(label=mark + copy.title(), command=lambda n=n: (self.tree.selection_set(str(n)),
+                                                                             self.tree.see(str(n)), self.show_copy()))
+        if self.copies:
+            menu.add_separator()
+        menu.add_command(label='Game copies page', command=lambda: self.show_page('copies', focus=True))
+        menu.add_command(label='Add a copy...', command=self.add,
+                         state='normal' if str(self.b_add.cget('state')) != 'disabled' else 'disabled')
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            menu.grab_release()
+
+    def reset_rows(self):
+        """Every line of the button layout back to the button's own job."""
+        self.loading = True
+        for i in self.compact:
+            self.inputs[i].current(options.OPTIONS[i]['start'])
+        self.loading = False
+        self.changed()
+
+    def show_marks(self):
+        """The marks in the list of pages, the gold dots of the button layout, and the copy in the top band."""
+        v = self.values
+        red = layout.clash_pages(options.clashes(v))
+        for key in layout.SETTINGS_PAGES:
+            self.side.badge(key, '!' if key in red else None, 'red')
+        moved = False
+        for i, row in self.compact.items():
+            off = v[i] != options.OPTIONS[i]['start']
+            row.set_moved(off)
+            moved = moved or off
+        if self.b_reset is not None:
+            remap = options.INDEX.get('remap')
+            on = remap is None or bool(v[remap])
+            self.b_reset.state(['!disabled' if on and moved else 'disabled'])
+
+    def show_chip(self, copy, st):
+        if copy is None:
+            self.header.set_copy('', 'No copy found · Add a copy...', 'idle')
+            self.side.badge('copies', None)
+            return
+        if st['state'] == 'ok':
+            text, dot = 'Installed', 'ok'
+        elif st['action']:
+            text, dot = CHIP.get(st['action'], st['action']), 'todo'
+        else:
+            text, dot = st['text'], 'idle'
+        self.header.set_copy(copy.title(), text, dot)
+        todo = sum(1 for s in self.stats if s['action'] and s['state'] != 'absent')
+        if self.job:
+            self.side.badge('copies', 'busy', 'gold')
+        else:
+            self.side.badge('copies', str(todo) if todo else None, 'gold')
 
     # ---- saying things ----
 
@@ -364,10 +574,13 @@ class App:
                 f.write('%s\n%s\n' % (time.strftime('%Y-%m-%d %H:%M:%S'), text))
         except OSError:
             pass
+        if hasattr(self, 'log_open'):
+            self.toggle_log(True)
         messagebox.showerror(APP, 'Something went wrong in the window itself:\n\n%s' % text[-1200:],
                              parent=self.root)
 
     def error(self, text):
+        self.toggle_log(True)
         messagebox.showerror(APP, text, parent=self.root)
 
     # ---- the copies of the game ----
@@ -457,6 +670,11 @@ class App:
 
         self.b_add.config(state=state(True))
         self.b_refresh.config(state=state(True))
+        if self.job:
+            self.bar.pack(side='right', padx=(self.px(8), 0), before=self.stage)
+        else:
+            self.bar.pack_forget()
+        self.show_chip(copy, st)
         tab = copy is not None and copy.kind == 'hookshot' and copy.longshot() and targets.tab_tools()
         key = os.path.normcase(copy.path) if copy is not None else None
         if tab and (self.tab_work or (self.tabs.get(key) or {}).get('state') in targets.TAB_MISSING):
@@ -515,21 +733,27 @@ class App:
             w.destroy()
         self.others_note.pack_forget()
         self.others.config(text='Other mods in %s' % copy.title() if copy else 'Other mods')
-        if wrong:
-            ttk.Label(self.others_body, text='They cannot be read: %s' % wrong, style='Warn.TLabel').grid(sticky='w')
-        elif not mods:
-            ttk.Label(self.others_body, text='None.' if copy else '', style='Help.TLabel').grid(sticky='w')
-        state = 'disabled' if self.job else 'normal'
+        c, px = self.theme.c, self.px
+        if wrong or not mods:
+            tk.Label(self.others_body, text='They cannot be read: %s' % wrong if wrong else 'None.' if copy else
+                     'No copy is picked.', bg=c['card'], fg=c['clash_fg'] if wrong else c['ink600'],
+                     font=self.theme.f['help'], anchor='w', justify='left').pack(fill='x', padx=px(14), pady=px(10))
         for n, (name, on) in enumerate(mods):
             var = tk.IntVar(value=1 if on else 0)
-            b = ttk.Checkbutton(self.others_body, text=name, variable=var, state=state,
-                                command=lambda name=name, var=var: self.switch_mod(name, var))
-            b.var = var                                 # (kept alive with the button)
-            b.grid(row=n // 2, column=n % 2, sticky='w', padx=(0, self.px(24)))
+            row = ww.Row(self.others_body, self.theme, name, '')
+            if n:
+                tk.Frame(self.others_body, bg=c['sep'], height=1).pack(fill='x', padx=px(12))
+            row.pack(fill='x')
+            row.help.grid_remove()
+            pill = ww.Pill(row.right, self.theme, var, command=lambda name=name, var=var: self.switch_mod(name, var))
+            pill.pack(side='left')
+            row.attach(pill)
+            row.var = var                               # (kept alive with the row)
+            row.state(['disabled' if self.job else '!disabled'])
         clashing = ['Turn off "%s": %s.' % (name, bad[name]) for name, on in mods if on and name in bad]
         if clashing:
-            self.others_note.config(text='\n'.join(clashing))
-            self.others_note.pack(anchor='w', pady=(self.px(4), 0))
+            self.others_note.config(text='\n'.join(clashing), wraplength=px(560))
+            self.others_note.pack(fill='x', padx=px(10), pady=(px(4), px(10)))
 
     def switch_mod(self, name, var):
         copy = self.selected()[0]
@@ -569,8 +793,7 @@ class App:
         if now == 'broken':
             text = 'The files are only half made: apply once more.'
         self.files_note.config(text=text)
-        for b in self.radios:
-            b.config(state='normal' if copy is not None and not self.job else 'disabled')
+        self.files_chips.state(['!disabled' if copy is not None and not self.job else 'disabled'])
         self.files_choice()
 
     def files_choice(self):
@@ -599,18 +822,25 @@ class App:
         self.look_box.config(text='Dark Link look in %s' % copy.title() if copy else 'Dark Link look')
         if now == 'broken':
             text = 'The look is only half made: apply once more, or remove it.'
+        elif targets.look_outdated(now):
+            text = ('Made by an older OoT Mods: %s, without his dark items and young Dark Link. Apply once more to '
+                    'add them (a few minutes, from your own game).' % targets.look_text(now))
         elif now:
-            text = ('Made: %s. The smoke around Link and the sword\'s red glow follow the Dark Link page on the left. '
+            text = ('Made: %s. The smoke around Link and the sword\'s red glow follow the switches under Effects. '
                     'A change here is made again from your own game in a few minutes.' % targets.look_text(now))
         else:
-            text = ('Link as Dark Link, and Navi in the colour you choose: a mod of game files that is made from '
-                    'your own game in a few minutes, and used the next time the game starts. The smoke and the '
-                    'sword\'s red glow on the Dark Link page need the look.')
+            text = ('Link as Dark Link: his model, gear, items, voice and red eyes, young Link too, with Navi in the '
+                    'colour her page chooses. A mod of game files that is made from your own game in a few minutes, '
+                    'and used the next time the game starts. The smoke and the sword\'s red glow under Effects need '
+                    'the look.')
         self.look_note.config(text=text)
+        made = isinstance(now, dict) and now.get('look')
+        self.effects_need.config(text='' if made else 'these need Dark Link\'s look (above)')
         free = copy is not None and not self.job
-        self.c_look.config(state='normal' if free else 'disabled')
-        self.navi_box.config(state='readonly' if free else 'disabled')
-        self.b_look_off.config(state='normal' if free and now is not None else 'disabled')
+        self.c_look.state(['!disabled' if free else 'disabled'])
+        self.navi_box.state(['!disabled' if free else 'disabled'])
+        for b in (self.b_look_off, self.b_navi_off):
+            b.config(state='normal' if free and now is not None else 'disabled')
         self.look_choice()
 
     def look_want(self):
@@ -624,10 +854,25 @@ class App:
         navi = navi if navi != 'auto' else 'red' if dark else 'game'
         if isinstance(now, dict):
             differs = (bool(now.get('look')) != dark or now.get('navi') != navi or
-                       (dark and (now.get('aura'), now.get('glow')) != ('low', 'low')))
+                       (dark and (now.get('aura'), now.get('glow')) != ('low', 'low')) or
+                       (dark and targets.look_outdated(now)))
         else:
             differs = now == 'broken' or dark or navi != 'game'
-        self.b_look.config(state='normal' if copy is not None and differs and not self.job else 'disabled')
+        for b in (self.b_look, self.b_navi):
+            b.config(state='normal' if copy is not None and differs and not self.job else 'disabled')
+        made = 'nothing yet' if now is None else targets.look_text(now)
+        if copy is None:
+            text = 'No copy is picked: the look and Navi\'s colour are made into a copy of the game.'
+        elif differs:
+            want = 'nothing (Remove)' if not dark and navi == 'game' else targets.look_text(dict(look=dark, navi=navi))
+            if want == made and targets.look_outdated(now):
+                text = ('Made by an older OoT Mods: %s. Apply once more to add his dark items and young Dark Link.'
+                        % made)
+            else:
+                text = 'Not applied yet: %s. Made now: %s.' % (want, made)
+        else:
+            text = 'Made now: %s.' % made
+        self.navi_state.config(text=text)
 
     def apply_look(self):
         copy = self.selected()[0]
@@ -753,6 +998,8 @@ class App:
             off = absent or (self.parents[i] is not None and not v[self.parents[i]])
             for w in self.greyed[i]:
                 w.state(['disabled' if off else '!disabled'])
+            if self.row_of[i] is not None:
+                self.row_of[i].set_missing(absent)
             if i in self.shown:
                 self.shown[i].config(text=options.show_value(o, v[i]).replace('%', ' %'))
         self.clash.config(text='\n'.join(options.clashes(v)))
@@ -760,6 +1007,7 @@ class App:
         if lacking:
             notes.append('Not in your version of the game: %s.' % ', '.join(lacking))
         self.note.config(text='\n'.join(notes))
+        self.show_marks()
 
     def give(self, quiet=False):
         """Save the switches, and give them to every copy of the game and to the games that run now. quiet: say
@@ -936,6 +1184,7 @@ class App:
         self.job = dict(proc=proc, title=title, copy=copy, args=args, mark='', said=[])
         threading.Thread(target=self.read_job, args=(proc,), daemon=True).start()
         self.say(title + ' ...')
+        self.toggle_log(True)
         self.stage.config(text=title)
         self.bar_show(None)
         self.show_copy()
@@ -1123,9 +1372,10 @@ class App:
         else:
             text = '\n'.join(r.text() for r in found)
         self.live.config(text=text)
+        self.live_dot.itemconfig('dot', fill='#6FCF7F' if found else '#5E7A68')
         if any(r.kind == 'emulator' and not r.found() and not r.error for r in found):
             self.b_deep.config(state='normal')
-            self.b_deep.pack(side='right', anchor='n')
+            self.b_deep.pack(side='right', anchor='n', before=self.stage)
         else:
             self.b_deep.pack_forget()
         self.take_live(found)
@@ -1228,6 +1478,12 @@ def main():
         import ctypes
         try:
             ctypes.windll.shcore.SetProcessDpiAwareness(1)      # sharp text on a scaled screen
+        except (AttributeError, OSError):
+            try:
+                ctypes.windll.user32.SetProcessDPIAware()       # (Windows 7 and 8)
+            except (AttributeError, OSError):
+                pass
+        try:
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('RickyZPR.OoTMods')
         except (AttributeError, OSError):
             pass

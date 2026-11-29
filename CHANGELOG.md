@@ -1,5 +1,38 @@
 # Changelog
 
+## 2.1.0
+
+New:
+
+- **Dark Link's look darkens Link's other gear and items**, as it did his swords, shields and boots: the Kokiri
+  Sword and its sheath, the Deku Shield, the slingshot, the boomerang, the bow, the arrows and the quiver, the
+  hookshot and the longshot, the hammer, the masks, the Fairy Ocarina, the bottles (smoky glass, still
+  see-through), bombchus, the Lens of Truth, Deku sticks and nuts, the magic bean, the fishing rod and its lures,
+  the bracelet, the scales, the trade items, Ruto's letter and the Stone of Agony. A shop shelf that shows the
+  very same model shows it dark as well. A few keep their colours because other characters or the scenery share
+  them: the bomb itself and a full bottle of milk, in Link's hands too; the Deku Shield everywhere but on Link
+  (in shops, in chests and elsewhere); the Keaton, Skull, Spooky and Bunny masks on the people who wear them and
+  in the mask shop (Link's own are dark).
+- **Young Link becomes young Dark Link**: dark grey, with grey hair and red eyes. His **Kokiri Sword glows red**
+  by the same rules as the Master Sword (the glow switch, also only at low hearts).
+- **The window is laid out anew**, in the colours of the game: a side bar with six pages (Combat & Shield,
+  Movement & Items, Buttons, Dark Link, Navi, Game copies), the copy the pages work on in the band at the top,
+  and Ctrl+1 to Ctrl+6 to switch pages (Ctrl+L opens and closes the log). Navi's colour has a page of its own with
+  swatches; it is made together with Dark Link's look, with one **Apply** for both.
+
+Changed:
+
+- A look made by version 2.0 says so on the Dark Link and Navi pages and in `install.py status`. **Apply** makes
+  it again with the Navi colour it had, adding the items and young Dark Link (on the command line:
+  `install.py look <copy> --dark on --navi <colour>`). The game module is the same as in 2.0.2, so copies that
+  have 2.0.2 stay **Installed** and Longshot's in-game tab needs nothing there. A copy still on 2.0.0 or 2.0.1
+  says **Update**, as it did with 2.0.2.
+- In a Longshot folder, a `Nightmare` made on top of a 2.0 look no longer fits the look: the look now also
+  changes the Deku Shield's and the Kokiri Sword's rows in a file that `Nightmare` carries too. Making the look
+  stops and says so, and the window offers to turn `Nightmare` off. Keep it off until it has been made again on
+  top of the 2.1 look: turning it on again later (in **Other mods**, or `install.py mods`) does not check which
+  look it was made on. A `Nightmare` made on top of the 2.1 look stays on beside it.
+
 ## 2.0.2
 
 Fixed:

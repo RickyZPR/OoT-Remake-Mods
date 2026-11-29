@@ -15,15 +15,26 @@ sha256 of its input (an unknown input raises LookError; append new sets at the e
 glow always, S6: in Pack/Actor/Weapon_Sword_Master.pack.zs, AI/Weapon_Sword_Master.root.ainb node
 QuerySelectS32ByBool gets FalseValue 1 (= its TrueValue), so the glow property is 1 whatever the game state says.
 Same size, patched in place inside the pack.
+Kokiri Sword (look 2.1, glow on and opts.child): Pack/Actor/Weapon_Sword_Kokiri.pack.zs (gated on its sha256) gets
+byte copies of the vanilla Master pack's ELink and XLink params and its ActorParam ELinkRef / XLinkRef point at them;
+its ActorInfo row takes ELinkUserName Weapon_Sword_Master and InstanceHeapSize 106728 -> 108400 (Dm_Sword_Master's,
+the actor that runs the same pair). The Master's glow effects (red after the sets above) then play on the Kokiri
+Sword, and src/look.c already sets MasterSwordShine on whichever equipped sword lists it. The ActorParam gains a
+component (XLinkRef) and 96 bytes, which outgrows the game's size-table entry for it (7400): the stage adds a
+pack-inner entry by the game's rule for ActorParam files, ceil32(size) + 5144 + 48 per component = 7544 (the rule gives
+the game's own 7400 for the vanilla file; checked). Glow "always" for the Kokiri (an AIInfo + AINB in its pack) stays
+behind KOKIRI_ALWAYS = False: untested.
 """
 import hashlib
 import struct
 
-from ..lib import sarc
+from ..entries import TABLE_REL
+from ..lib import byml, rsdb, sarc
 from ..lib.ainb import Ainb, AinbError, set_input
+from ..lib.restbl import Restbl, RestblError
 from ..lib.vfx3 import Ptcl, PtclError, LITERAL, SASS_IMM_OPS, sass_op
 from ..lib.vsetb import Vsetb, VsetbError
-from ..stage import PACK_SWORD_MASTER, LookError
+from ..stage import ACTORINFO, PACK_SWORD_MASTER, LookError
 
 NAME = "glow"
 VSETB = "Effect/Weapon_Sword_Master.Nin_Ounce_NVN2.vsetb.byml.zs"
@@ -95,6 +106,26 @@ AINB = "AI/Weapon_Sword_Master.root.ainb"
 AINB_NODE = "QuerySelectS32ByBool"
 AINB_NODE_INDEX = 4
 AINB_INPUT = "FalseValue"
+
+# ---------------------------------------------------------------- Kokiri Sword (look 2.1, with opts.child)
+PACK_SWORD_KOKIRI = "Pack/Actor/Weapon_Sword_Kokiri.pack.zs"
+SHA_KOKIRI = "f7d36084a5bc99aa1c1e868a88abe3c32040cbca28aae4d0f4929b4904dcf046"   # decompressed, 24056 B
+AP_K = "Actor/Weapon_Sword_Kokiri.engine__actor__ActorParam.bgyml"
+EL_K = "Component/ELink/Weapon_Sword_Kokiri.engine__component__ELinkParam.bgyml"
+EL_M = "Component/ELink/Weapon_Sword_Master.engine__component__ELinkParam.bgyml"
+XL_M = "Component/XLink/Weapon_Sword_Master.engine__component__XLinkParam.bgyml"
+SHA_EL_M = "5ac627b64d5af212ffefbb163f9f926862b7d75a18fd2991ff8a717bb8944057"     # 84 B
+SHA_XL_M = "ae65874ae1a3cf96e28b89ef16a42d43577bc0052659fc0b856f8132d74cac70"     # 176 B
+ROW_KOKIRI, ROW_MASTER = "Weapon_Sword_Kokiri", "Weapon_Sword_Master"
+HEAP_KOKIRI = (106728, 108400)           # vanilla -> Dm_Sword_Master's InstanceHeapSize (same ELink / XLink pair)
+KOKIRI_ALWAYS = False    # glow "always" for the Kokiri needs an AIInfo + AINB in its pack: not built (True raises)
+# the game's size-table rule for actor-pack ActorParam files (fitted on every vanilla actor pack, exact at every
+# component count): entry = ceil32(decompressed size) + AP_CONST + AP_PER_COMPONENT x len(Components)
+AP_CONST, AP_PER_COMPONENT = 5144, 48
+KOKIRI_AP_ENTRY = (7400, 7544)           # the game's entry for the vanilla ActorParam -> the edited one's by the rule
+KOKIRI_AP_RULE = ("changed actor-pack ActorParam: the game's rule for ActorParam entries, ceil32(size) + 5144 + 48 per "
+                  "component (7544 for the Kokiri Sword's with XLinkRef added; the game's own has 7400)")
+INPUTS = INPUTS + (PACK_SWORD_KOKIRI, ACTORINFO, TABLE_REL)
 
 
 def _sha(b):
@@ -226,13 +257,90 @@ def ainb_always(pack):
     return out
 
 
+def kokiri_pack(ctx):
+    """the Kokiri Sword's pack with the Master's ELink and XLink params added (byte copies from the vanilla Master
+    pack) and its ActorParam ELinkRef / XLinkRef pointing at them"""
+    cur = ctx.load(PACK_SWORD_KOKIRI)
+    if _sha(cur) != SHA_KOKIRI:
+        raise LookError("glow: %s is not the pack the Kokiri glow knows (decompressed sha256 %s...)"
+                        % (PACK_SWORD_KOKIRI, _sha(cur)[:12]))
+    master = rsdb.read_pack(ctx.vanilla(PACK_SWORD_MASTER))
+    for rel, sha in ((EL_M, SHA_EL_M), (XL_M, SHA_XL_M)):
+        if _sha(master.get(rel, b"")) != sha:
+            raise LookError("glow: %s: %s is not the expected file" % (PACK_SWORD_MASTER, rel))
+    files = rsdb.read_pack(cur)
+    comps = byml.parse(files[AP_K])["Components"]
+    if comps.get("ELinkRef") != "?" + EL_K or "XLinkRef" in comps or "AIInfoRef" in comps or EL_M in files \
+            or XL_M in files:
+        raise LookError("glow: %s: the Kokiri ActorParam is not the vanilla one" % PACK_SWORD_KOKIRI)
+    ops = [{"op": "set", "path": "/Components/ELinkRef", "value": "?" + EL_M},
+           {"op": "set", "path": "/Components/XLinkRef", "value": "?" + XL_M}]
+    new, rep = rsdb.edit_pack(cur, {EL_M: {"$file": master[EL_M]}, XL_M: {"$file": master[XL_M]}, AP_K: {"$ops": ops}})
+    if rep != {"added": [EL_M, XL_M], "edited": [AP_K], "kept": []}:
+        raise LookError("glow: %s: edit result %s" % (PACK_SWORD_KOKIRI, rep))
+    back = rsdb.read_pack(new)
+    c2 = byml.parse(back[AP_K])["Components"]
+    if (c2.get("ELinkRef") != "?" + EL_M or c2.get("XLinkRef") != "?" + XL_M or back[EL_M] != master[EL_M]
+            or back[XL_M] != master[XL_M] or set(back) != set(files) | {EL_M, XL_M}
+            or any(back[n] != files[n] for n in files if n != AP_K)
+            or {k: v for k, v in c2.items() if k not in ("ELinkRef", "XLinkRef")}
+            != {k: v for k, v in comps.items() if k != "ELinkRef"}):
+        raise LookError("glow: %s reads back wrong" % PACK_SWORD_KOKIRI)
+    return new
+
+
+def kokiri_row(ctx):
+    """ActorInfo (current bytes: SHARED) with the Kokiri row's ELinkUserName = the Master's and its InstanceHeapSize
+    raised to Dm_Sword_Master's"""
+    rows = rsdb.Rows(ctx.load(ACTORINFO))
+    k, m = rows.row(ROW_KOKIRI), rows.row(ROW_MASTER)
+    if k.get("ELinkUserName") != ROW_KOKIRI or m.get("ELinkUserName") != ROW_MASTER:
+        raise LookError("glow: %s: ELinkUserName of %s / %s is not vanilla" % (ACTORINFO, ROW_KOKIRI, ROW_MASTER))
+    heap = k.get("InstanceHeapSize")
+    if heap != HEAP_KOKIRI[0]:
+        raise LookError("glow: %s: %s InstanceHeapSize is %r, expected %d"
+                        % (ACTORINFO, ROW_KOKIRI, heap, HEAP_KOKIRI[0]))
+    rows.copy_fields(ROW_KOKIRI, ROW_MASTER, ("ELinkUserName",))
+    k["InstanceHeapSize"] = type(heap)(HEAP_KOKIRI[1])
+    return rows.write()
+
+
+def ap_entry(b):
+    """the game's size-table entry for an actor-pack ActorParam (decompressed bytes b)"""
+    return ((len(b) + 31) & ~31) + AP_CONST + AP_PER_COMPONENT * len(byml.parse(b)["Components"])
+
+
+def kokiri_ap_entry(ctx, pack):
+    """the pack-inner size-table entry of the Kokiri ActorParam in pack (decompressed), by the game's ActorParam rule;
+    first checks that the rule gives the game's own entry for the vanilla ActorParam"""
+    vap = rsdb.read_pack(ctx.vanilla(PACK_SWORD_KOKIRI))[AP_K]
+    own = Restbl.parse(ctx.vanilla(TABLE_REL)).get(Restbl.key(AP_K))
+    if own != ap_entry(vap) or own != KOKIRI_AP_ENTRY[0]:
+        raise LookError("glow: %s: the game's entry for %s is %r; the ActorParam rule gives %d, expected %d"
+                        % (TABLE_REL, AP_K, own, ap_entry(vap), KOKIRI_AP_ENTRY[0]))
+    entry = ap_entry(rsdb.read_pack(pack)[AP_K])
+    if entry != KOKIRI_AP_ENTRY[1]:
+        raise LookError("glow: %s: the edited ActorParam comes to %d by the rule, expected %d"
+                        % (PACK_SWORD_KOKIRI, entry, KOKIRI_AP_ENTRY[1]))
+    return entry
+
+
+def kokiri_on(opts):
+    return opts.glow != "off" and bool(getattr(opts, "child", False))
+
+
 def inputs(opts):
-    return [VSETB] + ([PACK_SWORD_MASTER] if opts.glow == "always" else [])
+    out = [VSETB] + ([PACK_SWORD_MASTER] if opts.glow == "always" else [])
+    if kokiri_on(opts):
+        out += [PACK_SWORD_KOKIRI, ACTORINFO] + ([] if PACK_SWORD_MASTER in out else [PACK_SWORD_MASTER]) \
+            + [TABLE_REL]
+    return out
 
 
 def apply(ctx, opts):
     sets = tuple(opts.glow_sets)
     out = []
+    kokiri = kokiri_on(opts)
     try:
         if sets:
             nd = apply_sets(ctx.load(VSETB), sets)
@@ -241,7 +349,20 @@ def apply(ctx, opts):
         if opts.glow == "always":
             ctx.put(PACK_SWORD_MASTER, ainb_always(ctx.load(PACK_SWORD_MASTER)), NAME)
             out.append(PACK_SWORD_MASTER)
-    except (VsetbError, PtclError, AinbError, sarc.SarcError, ValueError, IndexError, struct.error) as e:
+        if kokiri and opts.glow == "always" and KOKIRI_ALWAYS:
+            raise LookError("glow: KOKIRI_ALWAYS: glow always for the Kokiri Sword is not built")
+        if kokiri:
+            if PACK_SWORD_KOKIRI in ctx.files:
+                raise LookError("glow: %s: already edited by %s"
+                                % (PACK_SWORD_KOKIRI, ", ".join(ctx.owners.get(PACK_SWORD_KOKIRI, ["?"]))))
+            pack = kokiri_pack(ctx)
+            ctx.put(PACK_SWORD_KOKIRI, pack, NAME)
+            ctx.put(ACTORINFO, kokiri_row(ctx), NAME)
+            ctx.extra(AP_K, kokiri_ap_entry(ctx, pack), KOKIRI_AP_RULE, NAME)
+            out += [PACK_SWORD_KOKIRI, ACTORINFO]
+    except (VsetbError, PtclError, AinbError, sarc.SarcError, rsdb.RsdbError, byml.BymlError, RestblError, ValueError,
+            IndexError, KeyError, TypeError, struct.error) as e:
         raise LookError("%s: %s" % (NAME, e)) from None
-    ctx.report[NAME] = {"sets": list(sets), "always": opts.glow == "always"}
+    ctx.report[NAME] = {"sets": list(sets), "always": opts.glow == "always", "kokiri": kokiri,
+                        "kokiri_always": False}
     return out
