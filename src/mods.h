@@ -70,7 +70,7 @@ struct npad {
     u32 unused;
 };
 enum { B_A = 0x1, B_B = 0x2, B_X = 0x4, B_Y = 0x8, B_L3 = 0x10, B_R3 = 0x20, B_L = 0x40, B_R = 0x80,
-       B_ZL = 0x100, B_ZR = 0x200 };
+       B_ZL = 0x100, B_ZR = 0x200, B_PLUS = 0x400, B_MINUS = 0x800 };
 
 struct carry { u8 *where; u32 owed; };      // owed: 200ths of a point (hero.c)
 
@@ -130,6 +130,21 @@ struct state {
 
     // The button layout (pad.c).
     u32  fresh;                             // buttons pressed in a menu or the ocarina and not let go since
+
+    // A hit stop or a menu (pad.c).
+    u32  still;                             // the system's ticks since the frame last moved on, each gap cut short
+    u64  read_at;                           // the system's counter at the last read
+    u32  asked_at;                          // the frame a button that opens a menu last asked for it
+    u16  sent;                              // of those buttons, the ones the game was handed at the last read
+    u8   asked;                             // one did, and the stop that follows is its menu
+    u8   asked_late;                        // one did later in its frame than play reads: it asks once play goes
+                                            // on, if that frame was one of play
+    u32  btn_still, fav_still;              // still when the shared button, and quick swap's own, went down,
+                                            // less the time of each frame since (pad.c)
+    u8   last_stale;                        // the reads after the first in the last frame, if it was one of
+                                            // play (0 after a stop, or a frame of PLAY_MS or longer)
+    u8   btn_stop, fav_stop;                // a stop went by while that button was down: the time held
+                                            // decides whether letting go of it is a tap
 };
 extern struct state g_st;
 

@@ -4,7 +4,7 @@
  "nominal_base": 83361792,
  "text": [
   0,
-  9804
+  10480
  ],
  "rodata": [
   12288,
@@ -12,9 +12,9 @@
  ],
  "data": [
   16384,
-  1608
+  1640
  ],
- "bss": 244152,
+ "bss": 244120,
  "settings": 16384,
  "table": 16576,
  "dynstr": [
@@ -587,85 +587,85 @@
    "bl"
   ],
   [
-   7976,
+   8652,
    "get_guard_component",
    0,
    "bl"
   ],
   [
-   8100,
+   8776,
    "draw_equipment",
    0,
    "bl"
   ],
   [
-   8212,
+   8888,
    "in_action",
    0,
    "bl"
   ],
   [
-   8232,
+   8908,
    "in_action",
    0,
    "bl"
   ],
   [
-   8252,
+   8928,
    "in_action",
    0,
    "bl"
   ],
   [
-   8272,
+   8948,
    "in_action",
    0,
    "bl"
   ],
   [
-   8876,
+   9552,
    "in_action",
    0,
    "bl"
   ],
   [
-   9356,
+   10032,
    "read_mode",
    0,
    "bl"
   ],
   [
-   9400,
+   10076,
    "event_busy",
    0,
    "bl"
   ],
   [
-   9420,
+   10096,
    "items_lock",
    0,
    "bl"
   ],
   [
-   9660,
+   10336,
    "items_unlock",
    0,
    "bl"
   ],
   [
-   9696,
+   10372,
    "set_index",
    0,
    "bl"
   ],
   [
-   9708,
+   10384,
    "equip_index",
    0,
    "bl"
   ],
   [
-   9720,
+   10396,
    "commit_item",
    0,
    "bl"
@@ -1168,5 +1168,5 @@
    }
   ]
  },
- "module_sha256": "6edd952f1397db6c722ede7f1402fdcc2b12dab7b63421a3e1f9da6b8a2e0fa5"
+ "module_sha256": "6761bf3c7a507ac8e9c187cb4c492d95261cef59bb5a41f9d5c03e93c5bd7c64"
 }

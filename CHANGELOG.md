@@ -1,5 +1,27 @@
 # Changelog
 
+## 2.0.2
+
+Fixed:
+
+- With **Manual shield** on, an L pressed in the short freeze when a hit lands, or while Link is knocked back,
+  reached the game as its own L when it was still held once play went on, and the game opened its item quick
+  menu. Such a stop is play now: L Z-targets, the shield's button raises the shield, and the button layout and
+  quick swap work at once, as at any other time. The game's frames stand still in such a stop, so once one has
+  gone by while quick swap's button (or the sprint's) is down, the clock decides: let go within 0.1 seconds of
+  pressing it, it swaps; let go later, nothing; held on, it is a hold as at any other time (it remembers the
+  item, or sprints). A freeze too short for the mod to tell from play (in an emulator, a hit's freeze is) leaves
+  the button as in 2.0.1.
+- A stop counts as a menu at once only when a button that opens one (Plus, Minus, or the game's L or R) has just
+  reached the game in play; any other stop only after 1.5 seconds or 3000 controller reads. Such a button pressed
+  in a hit's freeze or while Link is knocked back does not turn that stop into a menu: the game opens its menu
+  within the same stop, and that menu counts as play for its first 1.5 seconds. (A freeze too short for the mod
+  to tell from play is taken for play: such a button pressed in it, or just after it, makes the knock-back that
+  follows a menu, as every stop was in 2.0.1.) Menus work as before: L and R turn the pages of the pause menu
+  and the map, and R held keeps the item selector open.
+- The game module is new: each copy of the game says **Update** in the window. In a Longshot copy with the
+  in-game tab, press **Add the in-game tab again** after it.
+
 ## 2.0.1
 
 Changed:

@@ -57,7 +57,9 @@ Good to know:
 - The game has no kneeling pose for adult Link, so he aims the shield standing. Young Link still ducks under
   the Hylian Shield, as the game has him do. The tilt is the pose of the shield arm: what the game counts as
   blocked is its own business, as before.
-- While you play the ocarina, and in menus and scenes, every button is the game's own.
+- While you play the ocarina, and in menus and scenes, every button is the game's own. The short freeze when a
+  hit lands, and the time Link is knocked back, are play: L Z-targets there as always. A scene, a menu that no
+  button opened, or one opened during that freeze or knock-back, counts as play for its first 1.5 seconds.
 - The hookshot targets are a mod of game files, made from your own game. They are separate from the switches:
   taking the mod out leaves them, and they have their own Off choice. Dark Link's look and Navi's colour are the
   same: they have their own **Remove**.
