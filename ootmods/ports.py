@@ -2,6 +2,7 @@
 ReLink, which followed Longshot. Each makes a game folder that keeps the game's code and can be built again from
 it, and the mod goes into that code in the same way. They differ in names (the folder of kept code, the exe, the
 version file, the builder's settings) and in where their builder is on a PC: that is what a Port says."""
+import copy
 import json
 import os
 
@@ -31,6 +32,20 @@ def read_dict(path):
     return data if isinstance(data, dict) else {}
 
 
+def read_pairs(path):
+    """A file of name=value lines (a game folder's version file) as {name: value}; {} when it is not there."""
+    out = {}
+    try:
+        with open(path, encoding='utf-8', errors='replace') as f:
+            for line in f:
+                key, sep, value = line.strip().partition('=')
+                if sep:
+                    out[key.strip()] = value.strip()
+    except OSError:
+        pass
+    return out
+
+
 def usable(tools):
     """True for a builder's tools folder that a build can be run from."""
     return (os.path.isfile(os.path.join(tools, 'nx2', 'make_game.py'))
@@ -51,6 +66,8 @@ class Port:
         self.fsr_mark = '.%s_fsr' % key             # in a game folder: built with AMD FSR
         self.home_mark = '.%s_builder_home' % key   # in a game folder: it belongs to a portable builder
         self.has_launcher = launcher
+        self.data = name + 'Launcher-data'          # beside a portable launcher: all it keeps
+        self.portable_home = None                   # (for_game) that folder of the launcher that built a game
 
     def home(self):
         """Where a builder that was installed by itself keeps its versions (None off Windows)."""
@@ -58,22 +75,65 @@ class Port:
         return os.path.join(base, self.folder) if base else None
 
     def launcher(self):
-        """The folder in which the port's launcher keeps its builders and its list of game folders; None for
-        a port without a launcher, and off Windows."""
+        """The folder in which the port's launcher keeps its builders, its settings and its list of game folders
+        (the first of launchers()); None for a port without a launcher, and off Windows."""
+        found = self.launchers()
+        return found[0] if found else None
+
+    def launchers(self):
+        """The folders in which the port's launcher may keep its builders, the one that applies first: for a game
+        that a portable launcher built (for_game), that launcher's data folder; then the folder named by
+        <PORT>_LAUNCHER_HOME, else the installed launcher's own folder in %LOCALAPPDATA%."""
         if not self.has_launcher:
-            return None
+            return []
+        out = [self.portable_home] if self.portable_home else []
         given = os.environ.get(self.env + 'LAUNCHER_HOME')
-        if given:
-            return given
         base = os.environ.get('LOCALAPPDATA') if os.name == 'nt' else None
-        return os.path.join(base, self.name + 'Launcher') if base else None
+        if given:
+            out.append(given)
+        elif base:
+            out.append(os.path.join(base, self.name + 'Launcher'))
+        return out
+
+    def for_game(self, folder):
+        """This port as it is for one game folder: for a game that a portable launcher built, a copy of it whose
+        launcher is that launcher's data folder, so that the game is built with the builder, in the work folder
+        and with the settings that launcher keeps there; else this port itself."""
+        home = self.portable_of(folder)
+        if not home:
+            return self
+        bound = copy.copy(self)
+        bound.portable_home = home
+        return bound
+
+    def portable_of(self, folder):
+        """The data folder of the portable launcher that built a game folder, or None. A launcher with a file named
+        portable beside it keeps all it has (its builders, its work folder, its settings, its list of games) in a
+        <Name>Launcher-data folder beside it, where nothing else shows it. The game folder's version file names
+        the launcher that built it (builder=). When that program is gone (moved), the data folder is looked for in
+        the game folder and the folders above it, for games built beside the launcher or in its data folder."""
+        if not self.has_launcher or not folder:
+            return None
+        exe = read_pairs(os.path.join(folder, self.version_file)).get('builder', '')
+        if exe and os.path.isfile(exe):
+            places = [os.path.join(os.path.dirname(exe), self.data)]
+        else:
+            places, up = [], os.path.abspath(folder)
+            for _ in range(5):
+                places.append(up if os.path.basename(up).lower() == self.data.lower()
+                              else os.path.join(up, self.data))
+                parent = os.path.dirname(up)
+                if parent == up:
+                    break
+                up = parent
+        for place in places:
+            if any(os.path.exists(os.path.join(place, n)) for n in ('toolchains', 'builds.json', 'settings.json')):
+                return place
+        return None
 
     def roots(self):
         """The folders that hold this port's builders on this PC: one folder per version in each."""
-        out = []
-        launcher = self.launcher()
-        if launcher:
-            out.append(os.path.join(launcher, 'toolchains'))
+        out = [os.path.join(launcher, 'toolchains') for launcher in self.launchers()]
         home = self.home()
         if home:
             out.append(os.path.join(home, 'versions'))
@@ -101,9 +161,7 @@ class Port:
         """Where the files can be that a builder fetched for a game built with NVIDIA DLSS ('ngx-sdk'), or
         with AMD FSR ('ffx-sdk')."""
         out = [os.path.join(os.path.dirname(tools), name), os.path.join(tools, name)]
-        launcher = self.launcher()
-        if launcher:
-            out.append(os.path.join(launcher, name))
+        out += [os.path.join(launcher, name) for launcher in self.launchers()]
         home = self.home()
         if home:
             out += [os.path.join(home, name), os.path.join(home, 'versions', name)]
@@ -238,6 +296,13 @@ def title(port, folder):
     return port.name if not name or name.lower() == port.name.lower() else '%s: %s' % (port.name, name)
 
 
-def tools():
-    """The tools folders of every builder on this PC."""
-    return [t for port in PORTS for t in port.tools()]
+def tools(folders=()):
+    """The tools folders of every builder on this PC; then those of the portable launchers that built any of these
+    game folders (nothing else shows them)."""
+    found = [t for port in PORTS for t in port.tools()]
+    for folder in folders:
+        port = find(folder)
+        bound = port.for_game(folder) if port else None
+        if bound is not None and bound is not port:
+            found += [t for t in bound.tools() if t not in found]
+    return found

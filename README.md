@@ -99,7 +99,8 @@ Good to know:
 - The game, in an emulator or as a Hookshot, Longshot or ReLink game folder.
 - For a Hookshot, Longshot or ReLink game folder: the builder that made it (**Hookshot Builder**; for Longshot
   the builder that the **Longshot Launcher** installed; for ReLink the tools of the **ReLink** launcher). It is
-  found by itself. The mod is compiled into the game, so the game is built again (5 to 15 minutes).
+  found by itself, also in the `LongshotLauncher-data` folder of a portable Longshot Launcher. The mod is
+  compiled into the game, so the game is built again (5 to 15 minutes).
 - Only in some cases, your dump of the game (a `.nup` file; the command line also takes a folder with its `exefs`
   and `romfs`):
   - in an emulator, when your game is a version other than 1.1.1, so that the mod can be fitted to it;
@@ -132,12 +133,14 @@ Good to know:
 
 If a copy is missing from the list, press **Add a copy...** and choose the Hookshot, Longshot or ReLink game
 folder, or the emulator's data folder (the one that holds `load`). The game folders in the Longshot Launcher's
-own list are found by themselves.
+own list are found by themselves. Those of a portable Longshot Launcher (one with a `LongshotLauncher-data`
+folder beside it) are not: add them with **Add a copy...**.
 
 ### Longshot, step by step
 
 1. Install Longshot with the **Longshot Launcher** and build your game there once, as usual.
-2. Close the game, then open **`OoT Mods.cmd`**. Your Longshot game is in the list by itself.
+2. Close the game, then open **`OoT Mods.cmd`**. Your Longshot game is in the list by itself. (With a portable
+   Longshot Launcher, press **Add a copy...** and choose the game folder.)
 3. Pick it and press **Install**. The game is built again with the mod (5 to 15 minutes).
 4. For Dark Link: on the **Dark Link** page, tick **Dark Link's look**, choose Navi's colour on the **Navi**
    page and press **Apply** (on either page: one Apply makes both). It is made from the Longshot folder's own
@@ -263,8 +266,10 @@ python install.py -h              every command
   is on and the launcher has fetched its files. If they are gone from the PC, the installer builds nothing and
   says so: build the game again in the port's own program then, with DLSS ticked. Nothing is downloaded from
   here. A game built with AMD FSR is given the files its builder fetched for FSR; that was not tried. A game
-  folder that belongs to a portable builder is not built from here: the installer says to build it in that
-  builder.
+  folder that belongs to a portable Hookshot Builder is not built from here: the installer says to build it in
+  that builder. A portable Longshot Launcher's games are built from here, with the builder, the settings and the
+  work folder in its `LongshotLauncher-data`; that was tried only on folders laid out like one, not with the
+  launcher itself. The in-game tab cannot be added to them yet: change the switches in the window.
 - The hookshot targets change the baked collision of about 60 map squares. Another file mod that ships the same
   squares cannot be combined with them. *Hookshot Crates* is turned off when they are built, because they
   include it.

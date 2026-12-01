@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.1.1
+
+Fixed:
+
+- **Games built by a portable Longshot Launcher** (one with a file named `portable` beside it) could not be
+  installed into: the installer said that no Longshot Builder was found on the PC, and the game was not built
+  again with the mod. Such a launcher keeps its builders in the `LongshotLauncher-data` folder beside it, where
+  the installer did not look. It looks there now, and builds the game with that launcher's own settings and work
+  folder. The window does not find such a launcher's games by itself: add them with **Add a copy...**. The
+  in-game tab cannot be added to such a game yet: change the switches in the window.
+- In the same case, Dark Link's look did not find that builder's Python either, which has every package the
+  look needs, and asked for Python 3.12 to 3.14 with the packages (on Python 3.15: that they have no ready-made
+  versions for it yet). It finds that Python now, once the game is in the list.
+- When no builder is found, the message says where it looked.
+
 ## 2.1.0
 
 New:

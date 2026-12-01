@@ -104,8 +104,17 @@ usable = ports.usable
 
 
 def builder_tools():
-    """The tools folders of the ports' builders on this PC: of each port, the current and the newest first."""
-    return ports.tools()
+    """The tools folders of the ports' builders on this PC: of each port, the current and the newest first; then
+    those of the portable launchers that built the game folders the player added."""
+    return ports.tools(added_folders())
+
+
+def added_folders():
+    """The game folders the player added by hand (config.json "copies", as Config reads them)."""
+    data = install.read_json(os.path.join(config_dir(), 'config.json')) or {}
+    copies = data.get('copies') if isinstance(data.get('copies'), list) else []
+    return [c['path'] for c in copies if isinstance(c, dict) and c.get('kind') == 'hookshot'
+            and isinstance(c.get('path'), str) and c['path']]
 
 
 def helper_python(needs=('zstandard',)):
@@ -593,21 +602,12 @@ class Hookshot:
 
     def version(self):
         """What the folder says about the builder that made it: {'version': ..., 'builder': ...}."""
-        out = {}
-        try:
-            with open(os.path.join(self.path, self.port.version_file), encoding='utf-8', errors='replace') as f:
-                for line in f:
-                    key, sep, value = line.strip().partition('=')
-                    if sep:
-                        out[key.strip()] = value.strip()
-        except OSError:
-            pass
-        return out
+        return ports.read_pairs(os.path.join(self.path, self.port.version_file))
 
     def tools(self):
         """The builder that can build this folder: (its tools folder, its version, True when that is the
         version the folder was built with)."""
-        port = self.port
+        port = self.port.for_game(self.path)        # (a portable launcher's game: that launcher's builders too)
         ver = self.version()
         want = ver.get('version', '')
         tried = []
@@ -617,14 +617,16 @@ class Hookshot:
             if usable(tools):
                 have = first_line(os.path.join(tools, 'version.txt'))
                 return tools, have, bool(have) and have == want
-        raise BuildElsewhere('no %s was found on this PC to build %s with' % (port.builder, self.path),
+        looked = [os.path.dirname(t) for t in tried] + port.roots()
+        raise BuildElsewhere('no %s%s was found on this PC to build %s with (looked in %s)'
+                             % (port.builder, ' ' + want if want else '', self.path, ', '.join(looked) or 'no folder'),
                              'build the game again with %s itself, from the same game files and into the same '
                              'folder' % port.app)
 
     def build_plan(self, other_builder=False):
         """What building this folder again runs: (command, the folder to run it in, its environment, the file
         the builder writes its output to). Raises when the folder cannot be built, or should not be."""
-        port = self.port
+        port = self.port.for_game(self.path)        # (a portable launcher's game: its work folder and settings)
         if self.running():
             raise install.InstallError('the game in %s is running: close it first' % self.path)
         if not os.path.isfile(os.path.join(install.kept_dir(self.path), 'main')) \
