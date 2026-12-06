@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+New:
+
+- **Longshot 4** (the Launcher's version 2 and later, the Rust rewrite): `python install.py longshot4 add` puts
+  the mod into a Launcher profile as the mod **OoT Remake Mods**: the module and its patch for the game's code
+  (built in by Longshot once you accept the mod's warning in the Mods tab), and a page in the Insert menu's
+  **Mods** tab with every switch and a **Status** row, in place of the old OoT Mods tab. A switch changed there
+  reaches the game at once; one changed from the window or `install.py set` shows there within a second.
+  **Hero mode** and **Rage** are left out there: Longshot hooks the game's damage at the same place and refuses
+  a patch that changes it (and with it every other hook of the mod).
+
 ## 2.1.1
 
 Fixed:

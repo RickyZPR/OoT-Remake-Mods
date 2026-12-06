@@ -325,6 +325,21 @@ def cmd_live(args, config, copies, log):
     targets.adopt_running(config, found)
 
 
+def cmd_longshot4(args, config, copies, log):
+    from . import longshot4
+    profile = os.path.abspath(args.profile) if args.profile else longshot4.default_profile()
+    if args.what == 'add':
+        values = targets.start_values(config, copies, take=False) if not os.path.isdir(
+            os.path.join(profile, 'mods', longshot4.FOLDER)) else None
+        longshot4.add(profile, values, version=__version__, game=args.game, log=say)
+        say('Done. Start the game from the Launcher: accept OoT Remake Mods\' code warning in the Mods tab (Insert), '
+            'and Longshot builds the game again. Its switches are on its page in the Mods tab.')
+    elif args.what == 'remove':
+        longshot4.remove(profile, log=say)
+    else:
+        say('Longshot 4 profile %s: %s' % (profile, longshot4.status(profile)[1]))
+
+
 def tab_copies(copies, picked):
     """The Longshot copies a tab command is about: those named (numbers, names or folders of the list), else
     all of them."""
@@ -462,6 +477,14 @@ def parser():
         s.add_argument('words', nargs='*', metavar='what', help='status (the default), add, undo, or root; then '
                        'copies (or the folder for root)')
         s.add_argument('--clear', action='store_true', help='tab root: back to retab.py\'s own folder')
+    s = add('longshot4', cmd_longshot4, 'Longshot 4 (its Launcher\'s profiles): longshot4 [status|add|remove] '
+            '[--profile DIR]. add puts the mod in the profile with its switches on its page in the Insert menu\'s Mods '
+            'tab; accept its code warning in the Mods tab, and Longshot builds the game again')
+    s.add_argument('what', nargs='?', choices=('status', 'add', 'remove'), default='status')
+    s.add_argument('--profile', metavar='DIR', help='the profile\'s folder (default: the Launcher\'s Default '
+                   'profile, %%LOCALAPPDATA%%\\Longshot\\data\\profiles\\default)')
+    s.add_argument('--game', metavar='EXEFS', help='a folder with the game\'s exefs to fit the mod to (default: the '
+                   'one Longshot unpacked for the profile, else the version the mod was made for)')
     s = add('live', cmd_live, 'say which running games have the mod')
     s.add_argument('--deep', action='store_true', help='search all the memory of a running emulator (slow)')
     return p
