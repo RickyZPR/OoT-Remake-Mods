@@ -249,6 +249,7 @@ void mods_pad(struct npad *p, u32 count, u32 id, u32 style)
     u64 t, gap;
 
     o->beat++;
+    mods_mailbox();                         // first: the switches the page changed count from this read on
     s->hero = HAVE(F_hero) && o->opt[O_hero];
     if (!p || count == 0 || count > 64 || (id != 0 && id != 0x20) || style > 4)
         return;

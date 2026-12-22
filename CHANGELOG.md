@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+New:
+
+- **Longshot 4** (the Launcher's version 2 and later, the Rust rewrite): `python install.py longshot4 add` puts
+  the mod into a Launcher profile as the mod **OoT Remake Mods**: the module and its patch for the game's code
+  (built in by Longshot once you accept the mod's warning in the Mods tab), and a page in the Insert menu's
+  **Mods** tab with every switch and a **Status** row, in place of the old OoT Mods tab. The page has the window's
+  headings (Combat & Shield, Movement & Items, Buttons, Dark Link), each one folds, and its rows work as
+  Longshot's own: a switch this game can't take is greyed out, with why under its help; a slider shows its value;
+  a switch's options show only while it is on. A switch changed there reaches the game at once, and the page keeps
+  the game's switches as it shows them. (A page of Longshot 4 can reach only
+  the game's main memory, not the mod's module: so the module keeps a copy of its switches at the end of the
+  game's main memory, and takes a switch the page changed there at the next read of the controller.)
+  **Hero mode** and **Rage** are left out there: Longshot hooks the game's damage at the same place and refuses
+  a patch that changes it (and with it every other hook of the mod).
+  Run again, `longshot4 add` updates the mod and keeps the switches as they are on its page. The first time, it
+  sets every switch to yours, also those Longshot kept from a mod removed before. **Sprint speed** goes in on a
+  step of 5, the only values Longshot's slider takes (142 goes in as 140).
+
 ## 2.1.1
 
 Fixed:

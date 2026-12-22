@@ -66,11 +66,14 @@ def locate(man, game):
 class Fit:
     """The module made to fit one copy of the game. Without a game: the version it was built against."""
 
-    def __init__(self, game=None):
+    def __init__(self, game=None, skip=()):
+        """skip: hooks to leave out (their features are then not installed)."""
         self.game = game
         try:
             self.man, image = place.load_module()
             self.found, word_at = locate(self.man, game)
+            for name in skip:
+                self.found.pop('hook:' + name, None)
             if game is None:
                 self.build_id, self.at = self.man['game_build_id'], self.man['nominal_base']
             else:
