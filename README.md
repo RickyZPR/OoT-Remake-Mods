@@ -158,17 +158,20 @@ Launcher, with its mods in the profile's own folder. The window does not know th
 
 1. Build and start your game once in the **Longshot Launcher**, then close it.
 2. In this folder, run `python install.py longshot4 add`. The mod goes into the Launcher's Default profile, as
-   the mod **OoT Remake Mods**, with your switches. (Another profile: `--profile <its folder>`.)
+   the mod **OoT Remake Mods**, with your switches. (Another profile: `--profile <its folder>`.) Run it again to
+   update the mod: its switches stay as you set them on its page.
 3. Start the game from the Launcher. Press **Insert**, open the **Mods** tab and then **OoT Remake Mods**, and
    accept its warning: the mod changes the game's code, so Longshot asks first. Longshot then builds the game
    again with it.
 4. The switches are on that page, the mod's own page in the **Mods** tab (Longshot 4 lets no mod add a tab of its
-   own). A switch's options show while the switch is on. The **Status** row at the bottom says **Connected**
-   when the page reaches the mod in the game; a change there reaches the game at once.
+   own), under the window's headings: **Combat & Shield**, **Movement & Items**, **Buttons** (folded at first)
+   and **Dark Link**. A switch's options show while the switch is on. The **Status** row at the top says
+   **Connected** when the page reaches the mod in the game; a change there reaches the game at once. On Longshot 4
+   set the switches on this page: within a second it puts back any switch changed from elsewhere.
 5. Longshot 4 has a **Sprint** of its own (off unless you turn it on), on the left stick's click like this mod's
    sprint: turn on one of the two, or give this mod's sprint another button.
 6. **Hero mode** and **Rage** are not there with Longshot 4: Longshot changes the game's damage at the same place
-   itself, and refuses a mod that changes it too. Their rows stay locked.
+   itself, and refuses a mod that changes it too. Their rows stay locked: greyed out, with why under their help.
 
 ### Lichii (or another emulator), step by step
 
@@ -354,6 +357,17 @@ python tools/build_module.py
 It needs `clang` and `ld.lld` (LLVM 17 or newer): from the folder named in `OOTMODS_LLVM`, from a Hookshot,
 Longshot or ReLink builder on the PC, or from `PATH`. `tools/lift_check.py` asks the port's recompiler whether it can
 translate every instruction of the module, which saves a failed build.
+
+### Checking the mod for Longshot 4
+
+```
+python tools/longshot4_check.py
+```
+
+It runs Longshot's own `mod check` on the mod, and `mod test` with the tests of its page in `longshot4/test/`: the
+page runs in Longshot's UI runtime over a fake game's memory, so it needs no build and no game. It takes the
+Longshot.exe of the Launcher's Default profile (or of the profile folder given) and runs it on a throwaway copy of
+that profile, so no profile is changed.
 
 ## Credits and license
 

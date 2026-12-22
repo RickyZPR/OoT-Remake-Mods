@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import tempfile
 
-from . import install, place, settings
+from . import install, place, settings, winlayout
 from .options import OPTIONS, labels
 
 MOD_ID = 'local/oot-remake-mods'
@@ -18,7 +18,7 @@ MOD_NAME = 'OoT Remake Mods'
 FOLDER = 'local~oot-remake-mods'        # (the name Longshot gives a mod of its id under the profile's mods/)
 RECORD = 'ootmods.json'
 SCRIPT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'longshot4', 'main.ts')
-PERMISSIONS = ['exefs', 'memory.read', 'memory.write']
+PERMISSIONS = ['exefs', 'memory.read', 'memory.write', 'ui.settings']
 # Hooks at places Longshot hooks itself. It refuses a patch that changes one, the whole .ips with it (so none of the
 # module would run). life_a is its rules.lifeHit; life_b goes with it (Hero mode).
 TAKEN = ('life_a', 'life_b')
@@ -134,20 +134,41 @@ def manifest(version):
     return '\n'.join(lines) + '\n'
 
 
+def pages():
+    """[(page key, title, [row ids])]: the window's pages that have switches, each switch in its section's order."""
+    where = winlayout.placement(OPTIONS)
+    out = []
+    for key, title, _ in winlayout.PAGES:
+        ids = [OPTIONS[i]['key'] for sec, _t in winlayout.sections(key, OPTIONS)
+               for i in winlayout.order(OPTIONS) if where[i] == (key, sec)]
+        if ids:
+            out.append((key, title, ids))
+    return out
+
+
 def rows_ts(features):
     """src/rows.ts: what the script needs of each switch."""
+    up = parents()
     out = ['// Written by OoT Remake Mods\' install.py from ootmods/options.py: never edit it by hand.',
-           'export interface Row { id: string; index: number; feature: number; type: string; lo: number; hi: number }',
+           '// parent: the row this one shows under only while it is on (its shownIf in mod.toml), "" for none.',
+           'export interface Row { id: string; index: number; feature: number; type: string; lo: number; hi: number;',
+           '  parent: string }',
            'export const ROWS: readonly Row[] = [']
     for i in order():
         o = OPTIONS[i]
         lo, hi = value_range(o)
         typ = {'switch': 'toggle', 'number': 'slider'}.get(o['kind'], 'choice')
         feat = features.index(o['feature']) if o['feature'] in features else -1
-        out.append('  { id: %s, index: %d, feature: %d, type: "%s", lo: %d, hi: %d },'
-                   % (json.dumps(o['key']), i, feat, typ, lo, hi))
+        parent = OPTIONS[up[i]]['key'] if i in up else ''
+        out.append('  { id: %s, index: %d, feature: %d, type: "%s", lo: %d, hi: %d, parent: %s },'
+                   % (json.dumps(o['key']), i, feat, typ, lo, hi, json.dumps(parent)))
     out.append('];')
     out.append('export const STATUS = { id: %s } as const;' % json.dumps(STATUS_ID))
+    out.append("// The page's headings, as the OoT Mods window's pages: each with its rows, in the window's order.")
+    out.append('export const PAGES: { key: string; title: string; rows: string[] }[] = [')
+    for key, title, rows in pages():
+        out.append('  { key: %s, title: %s, rows: %s },' % (json.dumps(key), json.dumps(title), json.dumps(rows)))
+    out.append('];')
     return '\n'.join(out) + '\n'
 
 
@@ -172,15 +193,65 @@ def write_mod(fit, folder, values, version):
     return folder
 
 
+def plain_path(path):
+    """A path as compared with another: without the long-path prefix Longshot writes, in one case."""
+    if path.startswith('\\\\?\\UNC\\'):
+        path = '\\\\' + path[8:]
+    elif path.startswith('\\\\?\\'):
+        path = path[4:]
+    return os.path.normcase(os.path.normpath(path))
+
+
+def builder_work():
+    """The folder of the builder's work folders: in the Launcher's Cache folder, which the player can move (the
+    Launcher hands it to every build as LONGSHOT_CACHE), else in the default one."""
+    local = os.environ.get('LOCALAPPDATA', '')
+    cache = (install.read_json(os.path.join(local, 'LongshotLauncher', 'launcher-settings.json')) or {}).get('work')
+    if not isinstance(cache, str) or not cache:
+        cache = os.path.join(local, 'Longshot', 'cache')
+    return os.path.join(cache, 'longshot-builder', 'work')
+
+
 def game_exefs(profile):
-    """The exefs folder the builder unpacked the profile's game into, when it is there (to fit the mod to)."""
-    work = os.path.join(os.environ.get('LOCALAPPDATA', ''), 'Longshot', 'cache', 'longshot-builder', 'work')
-    name = os.path.basename(os.path.normpath(profile))
+    """The game's code modules, to fit the mod to, when they are there. A dump folder has them in its exefs/. For a
+    .nup it is the exefs the builder unpacked it into, in the newest work folder that a finished build made from it:
+    a work folder names the game folder it builds (game_folder.txt), and the game folder's longshot_build.json names
+    its .nup. (Neither folder is named for the profile: a game folder is named for the mods whose code it builds in,
+    'default' only while there are none.)"""
+    game = (install.read_json(os.path.join(profile, 'profile.json')) or {}).get('game')
+    if not isinstance(game, str) or not game:
+        return None
+    game = os.path.join(os.path.abspath(profile), game)        # (a relative game is the profile folder's)
+    if os.path.isfile(os.path.join(game, 'exefs', 'main')):
+        return os.path.join(game, 'exefs')
+    work = builder_work()
     try:
-        found = [os.path.join(work, d, 'exefs') for d in os.listdir(work) if d.startswith(name + '-')]
+        names = os.listdir(work)
     except OSError:
         return None
-    found = [d for d in found if os.path.isfile(os.path.join(d, 'main'))]
+    found = []
+    for name in names:
+        try:
+            with open(os.path.join(work, name, 'game_folder.txt'), encoding='utf-8') as f:
+                folder = f.read().strip()
+        except (OSError, ValueError):
+            continue
+        record = os.path.join(folder, 'longshot_build.json')
+        built = install.read_json(record) if os.path.isabs(folder) else None
+        dump = (built or {}).get('game')
+        dump = dump.get('nup') if isinstance(dump, dict) else None
+        exefs = os.path.join(work, name, 'exefs')
+        if not (isinstance(dump, str) and plain_path(dump) == plain_path(game)
+                and os.path.isfile(os.path.join(exefs, 'main'))):
+            continue
+        # A build makes exefs/ again from the game it is given and then checks it; only a finished one writes the
+        # record. An exefs/ newer than the record is from a build that stopped, maybe of another copy of the game.
+        try:
+            if os.path.getmtime(exefs) > os.path.getmtime(record):
+                continue
+        except OSError:
+            continue
+        found.append(exefs)
     return max(found, key=os.path.getmtime) if found else None
 
 
@@ -198,17 +269,61 @@ def current_values(profile):
     return settings.carried(os.path.join(profile, 'mods', FOLDER, 'exefs', place.MODULE_NAME))
 
 
+def row_values(exe, profile):
+    """The switches as the rows of the profile's mod have them (Longshot keeps a row's value apart from the mod's
+    files, and the page writes the rows into the game), None when they cannot be read."""
+    p = subprocess.run([exe, '--profile', profile, '--output', 'json', 'mod', 'settings', MOD_ID],
+                       capture_output=True, text=True, encoding='utf-8', errors='replace')
+    try:
+        got = {s['id']: s['value'] for s in json.loads(p.stdout)['result']['settings']}
+    except (ValueError, KeyError, TypeError):
+        return None
+    if p.returncode:
+        return None
+    out = current_values(profile)
+    for i, o in enumerate(OPTIONS):
+        v = got.get(o['key'])
+        try:
+            if isinstance(v, bool):
+                out[i] = int(v)
+            elif isinstance(v, (int, float)):
+                out[i] = int(round(v))
+        except (ValueError, OverflowError):
+            pass
+    return out
+
+
+def on_step(values):
+    """The switches with each slider's value on a step of its row: Longshot refuses a value between two steps."""
+    out = list(values)
+    for i, o in enumerate(OPTIONS):
+        step = o.get('step', 1)
+        if o['kind'] in ('switch', 'button', 'choice') or step <= 1:
+            continue
+        n = (int(out[i]) - o['least'] + step // 2) // step
+        out[i] = min(o['least'] + n * step, o['least'] + (o['most'] - o['least']) // step * step)
+    return out
+
+
 def add(profile, values=None, version='0.0.0', game=None, log=print):
-    """Put the mod into a Longshot 4 profile (or update it there) with these switches. The game is built again at
-    the next start, after the player accepts the mod's code warning."""
+    """Put the mod into a Longshot 4 profile (or update it there). The switches given become its rows' values.
+    Without them, an installed mod's rows stay as the player left them, and its module starts with them. The game
+    is built again at the next start, after the player accepts the mod's code warning."""
     if not is_profile(profile):
         raise install.InstallError('%s is not a Longshot 4 profile (no profile.json)' % profile)
     exe = builder_exe(profile)
     game = game or game_exefs(profile)
-    fit = install.Fit(install.read_exefs(game) if game else None, skip=TAKEN)
-    if values is None:
-        values = current_values(profile)
-    values = settings.clean(values)
+    code = install.read_exefs(game) if game else None
+    fit = install.Fit(None, skip=TAKEN)             # (the version the mod was made for: the one Longshot 4 builds)
+    if code is not None and code.build_id != fit.build_id:
+        log('The game in %s is another version (build %s) than the one Longshot 4 builds (build %s): the mod is '
+            'made for that one.' % (game, code.build_id[:16], fit.build_id[:16]))
+    elif code is not None:
+        fit = install.Fit(code, skip=TAKEN)
+    keep = values is None
+    if keep:
+        values = row_values(exe, profile) or current_values(profile)
+    values = on_step(settings.clean(values))
     if fit.missing():
         log('Not fitted to this game: %s' % ', '.join(fit.missing()))
     with tempfile.TemporaryDirectory(prefix='ootmods-ls4-') as tmp:
@@ -222,9 +337,9 @@ def add(profile, values=None, version='0.0.0', game=None, log=print):
         installed = os.path.isdir(os.path.join(profile, 'mods', FOLDER))
         args = ['add', folder] + (['--replace'] if installed else [])
         log(run(exe, profile, *args)[1])
-    sets = ['%s=%s' % (o['key'], json.dumps(to_setting(o, values[i])))
-            for i, o in enumerate(OPTIONS) if values[i] != o['start']]
-    if sets:
+    if not keep:
+        # Every row: Longshot keeps a row's value after the mod is removed, so a row left alone may hold an old one.
+        sets = ['%s=%s' % (o['key'], json.dumps(to_setting(o, values[i]))) for i, o in enumerate(OPTIONS)]
         run(exe, profile, 'settings', MOD_ID, *sum((['--set', s] for s in sets), []))
     return fit
 

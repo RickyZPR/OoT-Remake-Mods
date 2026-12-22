@@ -145,6 +145,11 @@ struct state {
                                             // play (0 after a stop, or a frame of PLAY_MS or longer)
     u8   btn_stop, fav_stop;                // a stop went by while that button was down: the time held
                                             // decides whether letting go of it is a tap
+
+    // The copy of the settings block that the script of a Longshot 4 page can reach (core.c).
+    struct settings *mbox;                  // where it is: 0 until the first read of a controller
+    u8   mbox_off;                          // main has no room for it
+    u8   mbox_last[96];                     // its switches as the module last left them
 };
 extern struct state g_st;
 
@@ -175,6 +180,7 @@ void  g_handle_release(struct ref *ref);
 void shield_frame(struct state *s, u8 *hero);
 void swap_frame(struct state *s);
 void look_frame(struct state *s, u8 *hero);
+void mods_mailbox(void);
 
 // An address the game could have given us: in a process of the console, between these.
 static inline u32 valid(const void *p)

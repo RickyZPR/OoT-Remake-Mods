@@ -4,7 +4,7 @@
  "nominal_base": 83361792,
  "text": [
   0,
-  10480
+  10904
  ],
  "rodata": [
   12288,
@@ -12,9 +12,9 @@
  ],
  "data": [
   16384,
-  1640
+  1752
  ],
- "bss": 244120,
+ "bss": 244008,
  "settings": 16384,
  "table": 16576,
  "dynstr": [
@@ -401,13 +401,13 @@
  },
  "fixups": [
   [
-   2084,
+   2496,
    "resolve_player",
    0,
    "bl"
   ],
   [
-   3560,
+   3972,
    "pouch_count",
    0,
    "bl"
@@ -557,115 +557,115 @@
    "bl"
   ],
   [
-   4476,
+   4888,
    "handle_valid",
    0,
    "bl"
   ],
   [
-   4492,
+   4904,
    "handle_resolve",
    0,
    "bl"
   ],
   [
-   4776,
+   5188,
    "handle_release",
    0,
    "bl"
   ],
   [
-   5140,
+   5552,
    "link_set_prop",
    0,
    "bl"
   ],
   [
-   5476,
+   5888,
    "may_jump",
    0,
    "bl"
   ],
   [
-   8652,
+   9076,
    "get_guard_component",
    0,
    "bl"
   ],
   [
-   8776,
+   9200,
    "draw_equipment",
    0,
    "bl"
   ],
   [
-   8888,
+   9312,
    "in_action",
    0,
    "bl"
   ],
   [
-   8908,
+   9332,
    "in_action",
    0,
    "bl"
   ],
   [
-   8928,
+   9352,
    "in_action",
    0,
    "bl"
   ],
   [
-   8948,
+   9372,
    "in_action",
    0,
    "bl"
   ],
   [
-   9552,
+   9976,
    "in_action",
    0,
    "bl"
   ],
   [
-   10032,
+   10456,
    "read_mode",
    0,
    "bl"
   ],
   [
-   10076,
+   10500,
    "event_busy",
    0,
    "bl"
   ],
   [
-   10096,
+   10520,
    "items_lock",
    0,
    "bl"
   ],
   [
-   10336,
+   10760,
    "items_unlock",
    0,
    "bl"
   ],
   [
-   10372,
+   10796,
    "set_index",
    0,
    "bl"
   ],
   [
-   10384,
+   10808,
    "equip_index",
    0,
    "bl"
   ],
   [
-   10396,
+   10820,
    "commit_item",
    0,
    "bl"
@@ -1168,5 +1168,5 @@
    }
   ]
  },
- "module_sha256": "6761bf3c7a507ac8e9c187cb4c492d95261cef59bb5a41f9d5c03e93c5bd7c64"
+ "module_sha256": "bde0d1824910f58cb2d924bd55f883dbceea7e6720c24d30edc63ec011d3eeb5"
 }
